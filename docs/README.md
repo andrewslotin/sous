@@ -29,3 +29,4 @@ Implement features in the order below. Each iteration includes its own verificat
 | 21 | [Keep the screen awake](features/021-keep-screen-awake.md) | In progress | 14 |
 | 22 | [Household members](features/022-household-members.md) | Planned | 19 |
 | 23 | [Meal reactions](features/023-meal-reactions.md) | Planned | 22 |
+| 24 | [Reaction-aware MCP planning](features/024-reaction-aware-mcp-planning.md) | Planned | 15, 23 |
