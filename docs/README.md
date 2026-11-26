@@ -27,3 +27,4 @@ Implement features in the order below. Each iteration includes its own verificat
 | 19 | [Back link on the household page](features/019-household-back-link.md) | Done | 18 |
 | 20 | [Shopping checkboxes](features/020-shopping-checkboxes.md) | Done | 14 |
 | 21 | [Keep the screen awake](features/021-keep-screen-awake.md) | In progress | 14 |
+| 22 | [Household members](features/022-household-members.md) | Planned | 19 |
