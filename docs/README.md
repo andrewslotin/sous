@@ -28,3 +28,4 @@ Implement features in the order below. Each iteration includes its own verificat
 | 20 | [Shopping checkboxes](features/020-shopping-checkboxes.md) | Done | 14 |
 | 21 | [Keep the screen awake](features/021-keep-screen-awake.md) | In progress | 14 |
 | 22 | [Household members](features/022-household-members.md) | Planned | 19 |
+| 23 | [Meal reactions](features/023-meal-reactions.md) | Planned | 22 |
