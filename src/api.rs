@@ -1,4 +1,5 @@
-//! JSON API: week, year and date reads and the household profile read and write routes (see `profile_api`).
+//! JSON API: week, year and date reads, plus the household profile (see `profile_api`) and member
+//! (see `members_api`) routes.
 use crate::{
     AppState, calendar,
     calendar::{DatePath, WeekPath},

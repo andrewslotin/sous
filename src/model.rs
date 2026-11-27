@@ -370,6 +370,20 @@ pub struct Profile {
     pub sections: Vec<ProfileSection>,
 }
 
+/// One household member, as the API returns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Member {
+    pub id: String,
+    pub display_name: String,
+}
+
+/// `GET /api/members`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MemberList {
+    pub members: Vec<Member>,
+}
+
 /// One stored week in `list_weeks`.
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

@@ -3,7 +3,7 @@
   "info": {
     "title": "Sous API",
     "version": "1",
-    "description": "JSON API for weekly meal plans and the household profile. The week and year routes only read; the one write route saves a section of the household profile. The week document format version is the `schemaVersion` field. Every response carries `Cache-Control: no-store`. No cross-origin access is enabled, and Sous never answers a CORS preflight."
+    "description": "JSON API for weekly meal plans, the household profile and household members. The week and year routes only read; the two write routes save a section of the household profile and introduce a household member. The week document format version is the `schemaVersion` field. Every response carries `Cache-Control: no-store`. No cross-origin access is enabled, and Sous never answers a CORS preflight."
   },
   "paths": {
     "/api/{year}/{week}": {
@@ -998,6 +998,315 @@
         }
       }
     },
+    "/api/members": {
+      "get": {
+        "operationId": "listMembers",
+        "summary": "List the household members.",
+        "description": "Every household member ordered by their case-folded name, then by ID, read from one database snapshot. The list is empty until someone introduces themselves. HEAD answers like GET without a body. Methods other than GET, HEAD and POST answer 405 with `Allow: GET,HEAD,POST` and no JSON body.",
+        "responses": {
+          "200": {
+            "description": "The members.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberList"
+                },
+                "example": {
+                  "members": [
+                    {
+                      "id": "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+                      "displayName": "Ana"
+                    },
+                    {
+                      "id": "9d8c7b6a-1e2f-4a3b-8c4d-5e6f7a8b9c0d",
+                      "displayName": "Ben"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable. The body never contains database details.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "service_unavailable": {
+                    "summary": "Database error",
+                    "value": {
+                      "error": {
+                        "code": "service_unavailable",
+                        "message": "Meal plans are temporarily unavailable."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createMember",
+        "summary": "Introduce a new household member.",
+        "description": "Creates one member with a server-generated UUID v4. The display name is trimmed of leading and trailing Unicode whitespace first; the trimmed name must have 1 to 80 Unicode scalar values and no line break (LF, CR, VT, FF, NEL, LS or PS); other internal whitespace is kept. Names are unique under Unicode case folding after trimming (`Ana` and `ANA`, or `straße` and `STRASSE`, are the same name), and the stored name keeps the caller's spelling. Duplicate detection and insertion are atomic: of two simultaneous requests with equivalent names exactly one succeeds and the other is 409 with the existing member. The request must pass the same Host and Origin checks as `/mcp` and `PUT /api/profile/{key}` (403 `forbidden` otherwise), must be `application/json` (case-insensitive, parameters allowed), and the body must be at most 64 KiB. Checks run in this order: 403, 415, 413, 400, 409, 503. An instance without a write configuration answers 503. Methods other than GET, HEAD and POST answer 405 with `Allow: GET,HEAD,POST` and no JSON body.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMember"
+              },
+              "example": {
+                "displayName": "Cleo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The member as stored, with the trimmed display name.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                },
+                "example": {
+                  "id": "5b0c3a7d-2e1f-4c8b-a9d6-7e8f9a0b1c2d",
+                  "displayName": "Cleo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a JSON object with exactly the string `displayName`, or the trimmed name is blank, longer than 80 scalar values, or contains a line break.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_input": {
+                    "summary": "Malformed body",
+                    "value": {
+                      "error": {
+                        "code": "invalid_input",
+                        "message": "The body must be a JSON object with a displayName string, and no other fields."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Host or Origin header is not allowed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "Host or Origin not allowed",
+                    "value": {
+                      "error": {
+                        "code": "forbidden",
+                        "message": "This request is not allowed."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Only GET, HEAD and POST are supported (`Allow: GET,HEAD,POST`). No JSON body is guaranteed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A member with the same name under case folding already exists. Nothing was written; `member` is the existing member.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberNameTaken"
+                },
+                "examples": {
+                  "member_name_taken": {
+                    "summary": "Name already in use",
+                    "value": {
+                      "error": {
+                        "code": "member_name_taken",
+                        "message": "That name is already in use."
+                      },
+                      "member": {
+                        "id": "5b0c3a7d-2e1f-4c8b-a9d6-7e8f9a0b1c2d",
+                        "displayName": "Cleo"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB, with or without a `Content-Length` header.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "payload_too_large": {
+                    "summary": "Body over 64 KiB",
+                    "value": {
+                      "error": {
+                        "code": "payload_too_large",
+                        "message": "The request body must be at most 64 KiB."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The `Content-Type` is not `application/json`.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "unsupported_media_type": {
+                    "summary": "Wrong media type",
+                    "value": {
+                      "error": {
+                        "code": "unsupported_media_type",
+                        "message": "The request body must be application/json."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable, or this instance has no write configuration. The body never contains database details.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "service_unavailable": {
+                    "summary": "Database error",
+                    "value": {
+                      "error": {
+                        "code": "service_unavailable",
+                        "message": "Meal plans are temporarily unavailable."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/{segment}": {
       "get": {
         "operationId": "getYearOrDate",
@@ -1747,7 +2056,8 @@
                   "section_not_found",
                   "unsupported_media_type",
                   "payload_too_large",
-                  "invalid_input"
+                  "invalid_input",
+                  "member_name_taken"
                 ]
               },
               "message": {
@@ -1855,6 +2165,92 @@
         "required": [
           "error",
           "current"
+        ],
+        "additionalProperties": false
+      },
+      "Member": {
+        "type": "object",
+        "description": "One household member.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Stable member ID: a lowercase, hyphenated UUID v4."
+          },
+          "displayName": {
+            "type": "string",
+            "description": "The trimmed display name, 1 to 80 Unicode scalar values, in the spelling the member chose."
+          }
+        },
+        "required": [
+          "id",
+          "displayName"
+        ],
+        "additionalProperties": false
+      },
+      "MemberList": {
+        "type": "object",
+        "description": "The household members.",
+        "properties": {
+          "members": {
+            "type": "array",
+            "description": "Ordered by case-folded name, then ID. Empty when no one has been introduced.",
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            }
+          }
+        },
+        "required": [
+          "members"
+        ],
+        "additionalProperties": false
+      },
+      "CreateMember": {
+        "type": "object",
+        "description": "The request to introduce a member.",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "description": "The member's name. Sous trims leading and trailing whitespace, then requires 1 to 80 Unicode scalar values and no line break. No length limit applies to the untrimmed value other than the 64 KiB body limit."
+          }
+        },
+        "required": [
+          "displayName"
+        ],
+        "additionalProperties": false
+      },
+      "MemberNameTaken": {
+        "type": "object",
+        "description": "The 409 body: the name is already in use by an existing member.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "description": "Error details.",
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "member_name_taken"
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable message."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "member": {
+            "$ref": "#/components/schemas/Member",
+            "description": "The existing member with this name, as stored."
+          }
+        },
+        "required": [
+          "error",
+          "member"
         ],
         "additionalProperties": false
       }

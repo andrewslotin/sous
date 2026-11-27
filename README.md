@@ -10,9 +10,15 @@ database and serves it as a mobile-friendly page: daily meals with nutrition sum
 sessions. It also has a week archive by year, a JSON read API and an MCP endpoint for AI assistants.
 
 The web pages and the API are read-only, except the household profile (preferences such as who eats, diets and
-kitchen equipment), which can be edited on the `/profile` page. To add or change plans, connect an assistant over
-[MCP](#mcp), or edit the database with another tool, such as `sqlite3` or a script. Changes show up on the next page
-load. The app has no accounts or authentication.
+kitchen equipment), which can be edited on the `/profile` page, and the list of household members, which anyone who
+can reach the app can add to. To add or change plans, connect an assistant over [MCP](#mcp), or edit the database
+with another tool, such as `sqlite3` or a script. Changes show up on the next page load. The app has no accounts or
+authentication.
+
+Every page footer lets you choose who you are from the household members, or introduce yourself with a name. This
+is a convenience stored only in your browser, on that device. It is not an account system: nothing proves who you
+are, the choice is never sent with other requests, and it does not change what anyone can read or write. The
+[OpenAPI document](docs/openapi.json) describes the member endpoints.
 
 ## Install
 

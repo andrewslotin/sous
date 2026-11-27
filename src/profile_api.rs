@@ -14,11 +14,11 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 /// Largest accepted request body, in bytes.
-const MAX_BODY_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 
 /// What `PUT /api/profile/{key}` needs: the write pool and the request protections shared with `/mcp`.
 pub struct ProfileWrite {
-    write_pool: SqlitePool,
+    pub(crate) write_pool: SqlitePool,
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
 }
@@ -123,7 +123,7 @@ struct PutBody {
     expected_revision: String,
 }
 
-fn forbidden() -> Response {
+pub(crate) fn forbidden() -> Response {
     api::error(
         StatusCode::FORBIDDEN,
         "forbidden",
@@ -199,12 +199,12 @@ async fn put_section(
     }
 }
 
-fn invalid_input(message: &'static str) -> Response {
+pub(crate) fn invalid_input(message: &'static str) -> Response {
     api::error(StatusCode::BAD_REQUEST, "invalid_input", message)
 }
 
 /// `application/json`, case-insensitive, parameters allowed.
-fn is_json(headers: &HeaderMap) -> bool {
+pub(crate) fn is_json(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -245,7 +245,7 @@ fn host_allowed(host: &(String, Option<u16>), allowed_hosts: &[String]) -> bool 
         })
 }
 
-fn request_allowed(uri: &Uri, headers: &HeaderMap, write: &ProfileWrite) -> bool {
+pub(crate) fn request_allowed(uri: &Uri, headers: &HeaderMap, write: &ProfileWrite) -> bool {
     let Some(host) = request_authority(uri, headers) else {
         return false;
     };

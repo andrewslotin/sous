@@ -3941,7 +3941,7 @@ async fn openapi_matches_api() {
     let spec: Value = serde_json::from_str(OPENAPI).unwrap();
     assert_eq!(spec["openapi"], "3.1.0");
     let paths = spec["paths"].as_object().unwrap();
-    assert_eq!(paths.len(), 4);
+    assert_eq!(paths.len(), 5);
     assert!(paths.keys().all(|p| !p.contains("/weeks")));
     assert!(!OPENAPI.contains("/api/weeks"));
     let responses = &spec["paths"]["/api/{year}/{week}"]["get"]["responses"];

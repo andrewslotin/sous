@@ -35,8 +35,8 @@ Out of scope:
 - The member control is available in the shared footer on every page kind, above the theme toggle and alongside the existing Household footer link wherever that link appears. It is also available on the household profile page above its theme toggle; the profile page keeps its existing back link and still has no Household footer link.
 - With no local selection, the control says "Choose who you are" and offers the existing members plus an "Introduce yourself" action. The page remains usable without choosing.
 - Choosing an existing member immediately saves its UUID in browser local storage and shows that member's display name in the control.
-- "Introduce yourself" opens an inline form with a required display-name field and an "Add and choose" button. A successful creation selects the returned UUID and saves it locally. A duplicate name leaves the form open, identifies the existing member by name, and offers that member as a direct selection. Other failures leave the name in the field and show a retry message.
-- A selected member's control shows the display name and a "Change" button. Change returns to the existing-member choices and "Introduce yourself" action. Choosing or adding a member updates the selection without reloading or changing the current route.
+- "Introduce yourself" opens an inline form with a required display-name field and an "Add and choose" button. A successful creation selects the returned UUID and saves it locally. A duplicate name leaves the form open, identifies the existing member by name, and offers that member as a direct selection. Other failures leave the name in the field and show a retry message. A "Cancel" button, or Esc in the name field, closes the form without adding anyone, clears the field and any message, and returns focus to "Introduce yourself".
+- A selected member's control greets the member by display name and offers a "Not <display name>?" button. That button returns to the existing-member choices and "Introduce yourself" action. Choosing or adding a member updates the selection without reloading or changing the current route.
 - The browser stores only the selected UUID under the local-storage key `sous-member`. It does not store the member list or display name as a second source of truth. On load, the browser fetches the member list. If the saved UUID is absent from the list, remove it and show the unselected state. If storage is unavailable, the control works for the current page session but does not persist across reloads.
 - The selected member is a local convenience only. It is not proof of identity, is not sent with existing page or API requests, and does not change what an unauthenticated visitor can read or write.
 
@@ -62,12 +62,12 @@ Out of scope:
 ### Web page
 
 - Use the shared footer location and wording defined above on all page kinds where the footer is present. The household page's picker comes after its profile content and before the theme toggle.
-- The unselected state lists existing members by display name as buttons. The list is usable by keyboard and each button's accessible name is the member's display name. An empty list says "No one has introduced themselves yet." and still offers "Introduce yourself".
-- The introduction field has the label "Your name" and uses the existing Text field and Button components. The primary action reads "Add and choose". The duplicate message reads "That name is already in use." and includes a button named "Choose <display name>". A non-duplicate failure reads "Couldn't add your name. Try again.".
+- The unselected state lists existing members by display name as buttons. The list is usable by keyboard and each button's accessible name is the member's display name. An empty list shows no text in place of the choices; the control still offers "Introduce yourself".
+- The introduction field has the label "Your name" and uses the existing Text field and Button components. The primary action reads "Add and choose", followed by a "Cancel" button. The duplicate message reads "That name is already in use." and includes a button named "Choose <display name>". A non-duplicate failure reads "Couldn't add your name. Try again.".
 - While a request is in flight, disable the picker actions and the submit button. Keep the entered name after validation, conflict or service failure. On success, close the introduction form and show the newly selected display name.
 - Announce selection, errors and successful introduction in one polite `role="status"` live region owned by the control. Keep the region mounted while its text is empty.
 - If loading the member list fails, keep the rest of the page usable and show "Couldn't load household members. Try again." with a retry button. Do not discard a stored selection solely because the list request failed; reconcile it only after a successful response.
-- The control never claims that the selected member is authenticated. Its visible label is "Using Sous as <display name>" when selected and "Choose who you are" when unselected.
+- The control never claims that the selected member is authenticated. Its visible label is "Hi, <display name>" with a "Not <display name>?" button when selected, and "Choose who you are" when unselected. A selection or successful introduction is announced as "Hi, <display name>".
 
 ### Design system
 

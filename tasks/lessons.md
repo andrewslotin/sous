@@ -77,3 +77,7 @@
   Check the client's MCP logs for when it last worked before blaming a release. If the client can't reach a host that
   curl reaches, suspect the client's network permissions, not the server.
 - `tasks/lessons.md` is public: no host names, user paths, OS details or other facts about the user's setup.
+- Check UI states for a way back and for filler, even when the spec is silent or literal. Every opened inline form
+  needs a Cancel button and Esc to close it. An empty list shows nothing rather than "No one … yet" text. Prefer
+  friendly words ("Hi, Ana" with "Not Ana?") over formal ones ("Using Sous as Ana" with "Change"). When the spec's
+  exact words are the problem, raise it before building, and update the spec with the user's agreement.

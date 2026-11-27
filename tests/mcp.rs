@@ -3642,7 +3642,7 @@ fn satisfies(spec: &Value, name: &str, value: &Value) -> bool {
 #[tokio::test]
 async fn openapi_documents_the_profile_routes_as_served() {
     let spec: Value = serde_json::from_str(OPENAPI).unwrap();
-    assert_eq!(spec["paths"].as_object().unwrap().len(), 4);
+    assert_eq!(spec["paths"].as_object().unwrap().len(), 5);
     assert!(OPENAPI.contains("\"operationId\": \"getProfile\""));
     assert!(!OPENAPI.contains("Read-only JSON API"));
     let schemas = spec["components"]["schemas"].as_object().unwrap();

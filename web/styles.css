@@ -343,6 +343,23 @@ a.day-step[href]:hover { background: var(--ink); color: var(--surface); }
 }
 .footer-link:hover { color: var(--ink); text-decoration-color: var(--ink); }
 
+/* Member selector: a footer child between the Household link and the theme row. Every text wraps inside the column. */
+.member { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); text-align: center; }
+.member-label, .member-status { margin: 0; min-width: 0; font-size: 14px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.member-name { color: var(--ink); }
+.member-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-3); max-width: 100%; }
+.member-list { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin: 0; padding: 0; list-style: none; max-width: 100%; }
+.member-list li { min-width: 0; max-width: 100%; }
+.member .button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.member-form { width: 100%; max-width: 320px; text-align: left; }
+.member-field-label { display: block; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.member-input { min-height: 0; resize: none; }
+.member-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-3); }
+.member-status button { margin-top: var(--space-2); }
+/* Read out by assistive technology, not shown. The region is positioned so the absolute child never adds overflow. */
+.member { position: relative; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* Theme and Keep awake toggles: a few words; the chosen one is ink with a solid underline (a dashed one means a link). */
 .footer { container: footer / inline-size; display: flex; flex-direction: column; align-items: center; gap: var(--space-4); margin-top: auto; padding-top: var(--space-5); border-top: 1px solid var(--line); }
 .choice { display: flex; align-items: baseline; justify-content: center; gap: var(--space-4); }

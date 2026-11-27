@@ -216,7 +216,252 @@ function KeepAwake() {
   );
 }
 
-// The footer: a link to the household profile (every page but the profile's own), then the theme toggle.
+const MEMBER_KEY = "sous-member";
+
+// The stored member id, or null (nothing stored or unreadable storage).
+function storedMember() {
+  try {
+    return window.localStorage.getItem(MEMBER_KEY);
+  } catch (e) {
+    return null;
+  }
+}
+
+// Saves or clears the chosen member id; unavailable storage is ignored, the choice then lasts while the page is open.
+function saveMember(id) {
+  try {
+    if (id === null) window.localStorage.removeItem(MEMBER_KEY);
+    else window.localStorage.setItem(MEMBER_KEY, id);
+  } catch (e) {
+    // Nothing to show: the page keeps working without storage.
+  }
+}
+
+// Who is using Sous on this device: choose a household member or introduce yourself.
+// The choice is a local convenience (only the id is stored); it is never sent with other requests.
+function MemberSelector() {
+  const [members, setMembers] = useState(null);
+  const [selectedId, setSelectedId] = useState(storedMember);
+  const [changing, setChanging] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  // One message at a time: { kind: "using" | "taken" | "failed" | "load", member? }, or null.
+  const [status, setStatus] = useState(null);
+  const root = useRef(null);
+  const focusNext = useRef(null);
+  const alive = useRef(true);
+  const selectedRef = useRef(selectedId);
+  const inFlight = useRef(false);
+
+  // Move focus after the render that creates its target.
+  useEffect(() => {
+    if (focusNext.current === null) return;
+    const target = root.current.querySelector(focusNext.current);
+    focusNext.current = null;
+    if (target) target.focus();
+  });
+
+  const load = () => {
+    return fetch("/api/members")
+      .then((res) => (res.status === 200 ? res.json() : Promise.reject(new Error("status"))))
+      .then((body) => {
+        if (!alive.current) return;
+        if (!body || !Array.isArray(body.members)) throw new Error("shape");
+        setMembers(body.members);
+        setStatus(null);
+        if (selectedRef.current !== null && !body.members.some((m) => m.id === selectedRef.current)) {
+          selectedRef.current = null;
+          saveMember(null);
+          setSelectedId(null);
+        }
+      })
+      .catch(() => {
+        if (alive.current) setStatus({ kind: "load" });
+      });
+  };
+
+  useEffect(() => {
+    alive.current = true;
+    load();
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const select = (member) => {
+    selectedRef.current = member.id;
+    saveMember(member.id);
+    setSelectedId(member.id);
+    setChanging(false);
+    setFormOpen(false);
+    setName("");
+    setStatus({ kind: "using", member });
+    focusNext.current = ".member-change";
+  };
+
+  const retry = () => {
+    inFlight.current = true;
+    setBusy(true);
+    load().then(() => {
+      inFlight.current = false;
+      if (alive.current) setBusy(false);
+    });
+  };
+
+  const change = () => {
+    setChanging(true);
+    setStatus(null);
+    focusNext.current = members.length > 0 ? ".member-choice" : ".member-introduce";
+  };
+
+  const introduce = () => {
+    setFormOpen(true);
+    setStatus(null);
+    focusNext.current = "#member-name";
+  };
+
+  // Closes the form: clears the field and any message, and puts focus back on "Introduce yourself".
+  const cancel = () => {
+    if (inFlight.current) return;
+    setFormOpen(false);
+    setName("");
+    setStatus(null);
+    focusNext.current = ".member-introduce";
+  };
+
+  const submit = (event) => {
+    event.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    fetch("/api/members", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ displayName: name }),
+    })
+      .then((res) => res.json().then((body) => [res.status, body]))
+      .then(([code, body]) => {
+        if (!alive.current) return;
+        if (code === 201 && body && typeof body.id === "string" && typeof body.displayName === "string") {
+          const member = { id: body.id, displayName: body.displayName };
+          setMembers((list) => (list.some((m) => m.id === member.id) ? list : [...list, member]));
+          select(member);
+        } else if (code === 409 && body && body.member && typeof body.member.id === "string") {
+          const member = { id: body.member.id, displayName: body.member.displayName };
+          setMembers((list) => (list.some((m) => m.id === member.id) ? list : [...list, member]));
+          setStatus({ kind: "taken", member });
+        } else {
+          setStatus({ kind: "failed" });
+        }
+      })
+      .catch(() => {
+        if (alive.current) setStatus({ kind: "failed" });
+      })
+      .then(() => {
+        inFlight.current = false;
+        if (alive.current) setBusy(false);
+      });
+  };
+
+  const current = members === null ? null : members.find((m) => m.id === selectedId) || null;
+  let message = null;
+  if (status !== null) {
+    if (status.kind === "using") message = <p className="visually-hidden">Hi, {status.member.displayName}</p>;
+    else if (status.kind === "failed") message = <p>Couldn't add your name. Try again.</p>;
+    else if (status.kind === "taken") {
+      message = (
+        <>
+          <p>That name is already in use.</p>
+          <button type="button" className="button member-taken" disabled={busy} onClick={() => select(status.member)}>
+            Choose {status.member.displayName}
+          </button>
+        </>
+      );
+    } else {
+      message = (
+        <>
+          <p>Couldn't load household members. Try again.</p>
+          <button type="button" className="button member-retry" disabled={busy} onClick={retry}>
+            Try again
+          </button>
+        </>
+      );
+    }
+  }
+  let body = null;
+  if (members !== null && current !== null && !changing) {
+    body = (
+      <div className="member-row">
+        <p className="member-label">
+          Hi, <span className="member-name">{current.displayName}</span>
+        </p>
+        <button type="button" className="button member-change" disabled={busy} onClick={change}>
+          Not {current.displayName}?
+        </button>
+      </div>
+    );
+  } else if (members !== null) {
+    body = (
+      <>
+        <p className="member-label">Choose who you are</p>
+        {members.length > 0 && (
+          <ul className="member-list">
+            {members.map((m) => (
+              <li key={m.id}>
+                <button type="button" className="button member-choice" disabled={busy} onClick={() => select(m)}>
+                  {m.displayName}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!formOpen && (
+          <button type="button" className="button member-introduce" disabled={busy} onClick={introduce}>
+            Introduce yourself
+          </button>
+        )}
+        {formOpen && (
+          <form className="member-form" noValidate onSubmit={submit}>
+            <label className="member-field-label" htmlFor="member-name">
+              Your name
+            </label>
+            <input
+              id="member-name"
+              className="text-field member-input"
+              type="text"
+              autoComplete="off"
+              required
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !inFlight.current) cancel();
+              }}
+            />
+            <div className="member-actions">
+              <button type="submit" className="button" disabled={busy}>
+                Add and choose
+              </button>
+              <button type="button" className="button member-cancel" disabled={busy} onClick={cancel}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </>
+    );
+  }
+  return (
+    <section className="member" aria-label="Household member" ref={root}>
+      {body}
+      <div role="status" className="member-status">
+        {message}
+      </div>
+    </section>
+  );
+}
+
+// The footer: a link to the household profile (every page but the profile's own), the member selector, then the theme toggle.
 // `from` is the page path the link carries, so the household page can link back to it.
 // Day pages pass `keepAwake`: the Keep awake group follows Theme, where the browser can hold a wake lock.
 function ThemeToggle({ profileLink = true, from = null, keepAwake = false }) {
@@ -260,6 +505,7 @@ function ThemeToggle({ profileLink = true, from = null, keepAwake = false }) {
           Household
         </a>
       )}
+      <MemberSelector />
       {showKeepAwake ? (
         <div className="footer-row">
           {theme}
