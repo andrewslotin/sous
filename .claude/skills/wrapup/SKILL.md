@@ -40,7 +40,8 @@ rule instead of adding a new one. Delete a lesson that this session showed to be
 1. Run `git status --short`.
 2. Stage ONLY the files changed in step 3.
 3. If unrelated changes are uncommitted, leave them out and tell the user.
-4. Commit on `main` with a single-line message such as `Update lessons from <topic> session`. Don't add Claude
+4. Commit on `main` with a single-line message that says what the rules change, such as `Hold UI features until
+   visual check`, not which session they came from. Don't add Claude
    attribution or a Co-Authored-By line.
 5. Never push.
 
