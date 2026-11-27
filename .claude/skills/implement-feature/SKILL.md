@@ -50,7 +50,8 @@ stand on its own:
   integration tests and `tests/browser.rs` for anything the user sees: rendering, keyboard/pointer, layout widths,
   text safety. When the feature has visual criteria, also have a browser test write full-page screenshots at 375
   and 1280 px, in light and in dark, to `target/visual/`. Look at them in step 4 and compare them with
-  `docs/design-system.md`. Brief workers to write files only with Write/Edit,
+  `docs/design-system.md`. Look at every state in both themes, and judge whether it looks good and reads naturally,
+  not only whether it follows the tokens. Tell the user what looks weak. Brief workers to write files only with Write/Edit,
   never `cat`/heredoc appends. For migration-preservation tests, keep earlier features' fixture files frozen and put new content in
   a separate fixture, so the upgrade test loads real earlier-iteration data into the old schema.
 
@@ -152,8 +153,9 @@ That evidence is a test, or a check Codex did in a browser.
 
 ## 7. Finish
 
-- Set the feature's status to `Done` in the `docs/README.md` tracker. If the spec requires a manual check (e.g. the
-  user's visual check) before Done, set `In progress` and mark Done only after the user reports the result.
+- Set the feature's status to `Done` in the `docs/README.md` tracker. If the spec requires a manual check, or the
+  feature changes anything the user sees, set `In progress` and mark Done only after the user's visual check.
+  Feature 22 was marked Done before that check, which then found three UX bugs.
 - Add every correction the user made this session to `tasks/lessons.md`, as a rule that prevents a repeat.
 - Report to the user:
   - what was built;
