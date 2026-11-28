@@ -86,11 +86,11 @@ the server never interprets words such as "yesterday". Call `get_context` first 
 
 | Tool | Purpose | Arguments (all optional unless marked) |
 | --- | --- | --- |
-| `get_context` | Today's date, the timezone, the current ISO week and the household profile | none |
+| `get_context` | Today's date, the timezone, the current ISO week, the household profile and the household members | none |
 | `list_weeks` | Stored weeks, newest first | `fromDate`, `toDate`, `limit` (1 to 100, default 20), `cursor` |
-| `get_week` | One complete week document and its `revision` | `isoYear` and `isoWeek` together, or neither for the current week |
-| `search_meals` | Find saved meals by name or description and by date | `query`, `fromDate`, `toDate`, `limit` (1 to 100), `cursor`; at least one of `query`, `fromDate`, `toDate` |
-| `get_meal` | One meal with every field and its source date | `mealId` (required) |
+| `get_week` | One complete week document, its `revision` and the reactions to its meals | `isoYear` and `isoWeek` together, or neither for the current week |
+| `search_meals` | Find saved meals by name or description, by date and by member reaction | `query`, `fromDate`, `toDate`, `memberId`, `reaction`, `limit` (1 to 100), `cursor`; at least one of a nonempty `query`, `fromDate`, `toDate`, `memberId`, `reaction` |
+| `get_meal` | One meal with every field, its source date and its reactions | `mealId` (required) |
 | `get_shopping_lists` | Lists assigned to one day | `date` (default: today) |
 | `save_week` | Create or replace one whole week | `isoYear`, `isoWeek`, `document` (required); `expectedRevision` (omit to create, the `get_week` revision to replace) |
 | `update_profile_section` | Replace the text of one household profile section | `section`, `text`, `expectedRevision` (all required) |
@@ -103,9 +103,10 @@ block holding the same JSON, for clients that only show text. A failed call has 
 
 | Code | Meaning |
 | --- | --- |
-| `invalid_input` | A missing, unknown or malformed argument, a bad date or cursor, or an invalid document. Nothing was changed. |
+| `invalid_input` | A missing, unknown or malformed argument (including a `memberId` that is not a lowercase UUID or a `reaction` other than `like` or `dislike`), a bad date or cursor, a `search_meals` call with nothing to search by, or an invalid document. Nothing was changed. |
 | `week_not_found` | No plan is saved for that ISO week. |
 | `meal_not_found` | No meal has that id. |
+| `member_not_found` | No household member has that id. Take member ids from `get_context`. |
 | `revision_conflict` | The week is already saved, has no saved plan, or changed since it was read; the message says which. Call `get_week`, merge, and save again. For a profile section: the section changed since it was read; call `get_context` again, reconcile with the user, and resubmit. |
 | `service_unavailable` | The database could not be used. The message is deliberately generic. |
 
@@ -117,6 +118,10 @@ Returns `today`, `timezone` (the IANA name from `APP_TIMEZONE`), `currentWeek` (
 `startDate`, `endDate`, `path`) and `profile`: the household profile as `sections`, always five entries in the order
 `household`, `food`, `kitchen`, `planning`, `other`, each with `key`, `title`, `text` and `revision`. A section that was
 never saved has empty `text`. Read the profile before planning a week, and plan around it.
+
+It also returns `members`: the household members as `{ "id", "displayName" }`, in display order (by name, then id).
+`id` is the member's stable lowercase UUID and is what `search_meals` takes as `memberId`; `displayName` is the
+current name. When no one has been added, `members` is `[]`. See [Members and reactions](#members-and-reactions).
 
 ### `update_profile_section`
 
@@ -138,24 +143,47 @@ Weeks whose Monday-to-Sunday range overlaps the inclusive `fromDate` to `toDate`
 
 ### `get_week`
 
-Returns `document` and `revision`. The `document` is identical to the JSON of the read API for the same week
-(`GET /api/<year>/<week>`). Pass the `revision` back as `expectedRevision` when saving. A week with no saved
-plan is `week_not_found`. A week number that does not exist in that year (such as week 53 of 2025), or only one of
-`isoYear` and `isoWeek`, is `invalid_input`.
+Returns `document`, `revision` and `mealReactions`. The `document` is identical to the JSON of the read API for the
+same week (`GET /api/<year>/<week>`), which has no reactions. Pass the `revision` back as `expectedRevision` when
+saving. A week with no saved plan is `week_not_found`.
+
+`mealReactions` has one entry per meal in the document, in document order: `{ "mealId", "reactions" }`, where
+`reactions` lists the likes and dislikes recorded for that meal (see [Reaction entries](#reaction-entries)) and is `[]`
+when there are none. It is read-only metadata, not part of `document` or `revision`: changing a reaction does not
+change the revision, and `save_week` does not take `mealReactions`, so leave it out when you edit the document. A save
+keeps the reactions of the meals whose ids it keeps and drops those of the meals it omits. The document and the
+reactions come from one database snapshot.
+
+A week number that does not exist in that year (such as week 53 of 2025), or only one of `isoYear` and `isoWeek`, is
+`invalid_input`.
 
 ### `search_meals`
 
 - `query` matches the meal name or description, ignoring case (Unicode default case folding, so `σ`, `ς` and `Σ` all match each other). `%` and `_` are ordinary characters, not wildcards.
 - `fromDate` and `toDate` are inclusive and filter on the date of the day the meal is planned on.
+- `memberId` is a member's id from `get_context` (a lowercase UUID) and `reaction` is `like` or `dislike`. They find
+  meals with a recorded reaction:
+  - both: meals that member reacted to that way;
+  - `memberId` alone: meals that member liked or disliked;
+  - `reaction` alone: meals any member reacted to that way;
+  - neither: no reaction filter, and search works as before.
+- All filters combine. For example, `query` with `reaction` finds the matching meals that anyone liked, and `memberId`
+  with `toDate` finds that member's reacted-to meals up to that date.
+- At least one of a nonempty `query`, `fromDate`, `toDate`, `memberId` or `reaction` is required; an empty `query`
+  counts as omitted. With none, the call is `invalid_input`. A well-formed `memberId` that is not in the household is
+  `member_not_found`; a malformed one is `invalid_input`.
 - Results are newest first. Each item has the meal's `id`, `type`, `name`, `description`, `date`, `isoYear`,
-  `isoWeek` and `weekPath`. Use `get_meal` for the steps.
+  `isoWeek`, `weekPath` and `reactions`. Use `get_meal` for the steps.
+- `reactions` lists all recorded reactions to that meal, not only the one that matched the filter, in member display
+  order; it is `[]` when there are none. See [Reaction entries](#reaction-entries).
 - No matches is a normal result with an empty `meals` array.
 
 ### `get_meal`
 
 Returns every saved field of the meal (including all `steps` in order) plus `date`, `weekday`, `isoYear`, `isoWeek`
-and `weekPath`, so you can say where it came from. Editing a later week's copy of a dish never changes the
-historical meal: each week owns its meals.
+and `weekPath`, so you can say where it came from, and `reactions`: the likes and dislikes recorded for this meal
+(see [Reaction entries](#reaction-entries)), `[]` when there are none. Editing a later week's copy of a dish never
+changes the historical meal: each week owns its meals, and its reactions.
 
 ### `get_shopping_lists`
 
@@ -174,7 +202,8 @@ A list assigned to several days appears on each of them. A list assigned to no d
 
 `list_weeks` and `search_meals` return `nextCursor`. While it is not `null`, call the same tool again with
 the same filters and `cursor` set to that value. The cursor is opaque. A cursor from a different tool, or used with
-different filters, is `invalid_input`. Pages do not skip or repeat results when weeks are added meanwhile.
+different filters, is `invalid_input`. For `search_meals` the filters include `memberId` and `reaction`: changing,
+adding or dropping any of them is `invalid_input`. Pages do not skip or repeat results when weeks are added meanwhile.
 
 ## Saving a week
 
@@ -226,7 +255,37 @@ The `revision_conflict` message says which case occurred:
 | Revision string sent, no plan saved for the week | `No plan is saved for this week. Omit expectedRevision to create it.` |
 | Revision string does not match the stored week | `The week changed since it was read. Fetch it with get_week and resubmit.` |
 
-The result is the committed week, `{ "document": ..., "revision": ... }`, the same shape as `get_week`.
+The result is the committed week, `{ "document": ..., "revision": ... }`. Unlike `get_week`, it has no
+`mealReactions`, and `save_week` cannot set or change reactions.
+
+## Members and reactions
+
+Households add members and record reactions in the web app. MCP only reads them; it cannot add or change a
+member or record, change or clear a reaction.
+
+- A reaction is a fact the user recorded: one member's `like` or `dislike` of one dated meal. There are no other
+  values, and Sous never guesses one.
+- No reaction means nothing was recorded. It is not a dislike.
+- A reaction belongs to that meal record only. The same dish in another week is a different meal with its own
+  reactions, so a like on this week's casserole says nothing about last month's.
+- Reactions never change the household profile. If repeated reactions suggest a broader preference, you may infer it,
+  but say that it is an inference and keep it apart from the recorded facts. Save it to the profile only if the user
+  confirms it (see `update_profile_section`).
+- Sous does not store who eats on a given day. The conversation tells you, for example that Sam is away on Wednesday.
+  You may then plan for Wednesday a meal that Sam disliked, while still respecting the reactions of everyone who will
+  be there.
+
+### Reaction entries
+
+Every reaction, in `search_meals` and `get_meal` results and inside `mealReactions`, has exactly these fields:
+
+```json
+{ "memberId": "000000d1-0000-4000-8000-000000000001", "displayName": "Ana", "reaction": "like" }
+```
+
+`memberId` is the id from `get_context`'s `members`, and `displayName` is the member's current name, so a standalone
+`get_meal` result is readable. A meal has at most one current reaction per member. Entries follow the members' display
+order, and members with no reaction to the meal have no entry.
 
 ## Text is data
 
@@ -245,10 +304,14 @@ Where are we?
 { "name": "get_context", "arguments": {} }
 ```
 
+The response, abbreviated: `profile`, with its five sections, is left out here.
+
 ```json
 { "today": "2026-10-26", "timezone": "Europe/Berlin",
   "currentWeek": { "isoYear": 2026, "isoWeek": 44, "startDate": "2026-10-26",
-                   "endDate": "2026-11-01", "path": "/2026/44" } }
+                   "endDate": "2026-11-01", "path": "/2026/44" },
+  "members": [ { "id": "000000d1-0000-4000-8000-000000000001", "displayName": "Ana" },
+               { "id": "000000d1-0000-4000-8000-000000000002", "displayName": "Ben" } ] }
 ```
 
 Save next week (the document is abbreviated here; use the [example](examples/save-week.json) for the full shape):
@@ -276,10 +339,13 @@ to see it.
 { "meals": [
     { "id": "000000c3-0000-4000-8000-000000000002", "type": "Lunch", "name": "Leftover bowl",
       "description": "Reheated CASSEROLE with greens", "date": "2026-10-09", "isoYear": 2026,
-      "isoWeek": 41, "weekPath": "/2026/41" },
+      "isoWeek": 41, "weekPath": "/2026/41",
+      "reactions": [ { "memberId": "000000d1-0000-4000-8000-000000000002", "displayName": "Ben", "reaction": "like" } ] },
     { "id": "000000c3-0000-4000-8000-000000000001", "type": "Dinner",
       "name": "Chicken & Broccoli Casserole", "description": "Per person: 150g chicken, broccoli, light cheese sauce",
-      "date": "2026-10-07", "isoYear": 2026, "isoWeek": 41, "weekPath": "/2026/41" } ],
+      "date": "2026-10-07", "isoYear": 2026, "isoWeek": 41, "weekPath": "/2026/41",
+      "reactions": [ { "memberId": "000000d1-0000-4000-8000-000000000001", "displayName": "Ana", "reaction": "like" },
+                     { "memberId": "000000d1-0000-4000-8000-000000000002", "displayName": "Ben", "reaction": "dislike" } ] } ],
   "nextCursor": null }
 ```
 
@@ -290,7 +356,28 @@ Then read the exact recipe:
 ```
 
 The result lists the four saved steps in order ("Heat the oven to 190°C." and so on), the tip, the nutrition values
-and `"date": "2026-10-07"`, `"weekPath": "/2026/41"`.
+and `"date": "2026-10-07"`, `"weekPath": "/2026/41"`, plus the same two `reactions`.
+
+### Plan around a dislike
+
+Ben is away on Wednesday, so a meal he dislikes is fine then. Everyone else's reactions still count. First, find the
+meals Ben disliked:
+
+```json
+{ "name": "search_meals", "arguments": { "memberId": "000000d1-0000-4000-8000-000000000002", "reaction": "dislike" } }
+```
+
+Each result lists every recorded reaction to that meal, so you can check who else liked it. A member with no entry
+for a meal has recorded nothing about it. To see what a member liked in the last month, pass `reaction: "like"`
+with `fromDate`:
+
+```json
+{ "name": "search_meals",
+  "arguments": { "memberId": "000000d1-0000-4000-8000-000000000001", "reaction": "like", "fromDate": "2026-09-26" } }
+```
+
+Treat the results as facts about those meals only. If you propose a broader pattern, such as "Ana tends to like
+casseroles", label it as your inference.
 
 ### Today's shopping
 

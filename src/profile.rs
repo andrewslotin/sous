@@ -3,7 +3,7 @@
 //! [`update_section`] is the only code that writes `profile_sections`; MCP and HTTP both call it.
 use crate::model::{Profile, ProfileSection, SectionKey};
 use sha2::{Digest, Sha256};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -53,9 +53,15 @@ fn section(key: SectionKey, text: String) -> ProfileSection {
 
 /// All five sections in one read snapshot.
 pub async fn load_profile(pool: &SqlitePool) -> Result<Profile, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    load_profile_in(&mut conn).await
+}
+
+/// [`load_profile`] on a caller-provided connection or transaction.
+pub async fn load_profile_in(conn: &mut SqliteConnection) -> Result<Profile, sqlx::Error> {
     // One statement is one snapshot.
     let rows = sqlx::query("SELECT key, text FROM profile_sections")
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await?;
     let mut texts: HashMap<String, String> = HashMap::new();
     for row in &rows {

@@ -384,6 +384,21 @@ fn week45() -> Value {
     })
 }
 
+/// A `save_week` result as `get_week` returns it for a week without reactions: the same `document` and
+/// `revision`, plus one empty `mealReactions` entry per meal in document order.
+fn with_empty_meal_reactions(saved: &Value) -> Value {
+    let mut week = saved.clone();
+    let meal_reactions: Vec<Value> = saved["document"]["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|day| day["meals"].as_array().unwrap())
+        .map(|meal| json!({"mealId": meal["id"], "reactions": []}))
+        .collect();
+    week["mealReactions"] = Value::Array(meal_reactions);
+    week
+}
+
 fn save_args(iso_week: u32, expected: Value, document: Value) -> Value {
     json!({"isoYear": 2026, "isoWeek": iso_week, "expectedRevision": expected, "document": document})
 }
@@ -661,7 +676,12 @@ async fn journey_plan_recall_and_shop() {
     let saved = ok(&app, "save_week", save_args(45, Value::Null, week45())).await;
     let revision = saved["revision"].as_str().unwrap().to_owned();
     let fetched = ok(&app, "get_week", json!({"isoYear": 2026, "isoWeek": 45})).await;
-    assert_eq!(fetched, saved);
+    let mut saved_with_reactions = saved.clone();
+    saved_with_reactions["mealReactions"] = json!([
+        {"mealId": id(10), "reactions": []},
+        {"mealId": id(12), "reactions": []},
+    ]);
+    assert_eq!(fetched, saved_with_reactions);
     assert_eq!(fetched["document"]["week"]["startDate"], "2026-11-02");
     assert_eq!(
         fetched["document"]["days"][0]["meals"][1]["name"],
@@ -1069,6 +1089,7 @@ async fn get_week_equals_the_read_api_and_get_meal_has_every_field() {
         ("isoYear", json!(2026)),
         ("isoWeek", json!(41)),
         ("weekPath", json!("/2026/41")),
+        ("reactions", json!([])),
     ] {
         fields.insert(key.into(), value);
     }
@@ -1083,6 +1104,7 @@ async fn get_week_equals_the_read_api_and_get_meal_has_every_field() {
             "tip": "Rest 5 min before serving.",
             "steps": meal["steps"],
             "date": "2026-10-07", "weekday": 3, "isoYear": 2026, "isoWeek": 41, "weekPath": "/2026/41",
+            "reactions": [],
         })
     );
     assert_eq!(meal["steps"].as_array().unwrap().len(), 4);
@@ -1272,7 +1294,11 @@ async fn save_week_rejects_strategy_cards_and_get_week_has_none() {
         );
         assert_eq!(env.dump().await, before, "an invalid save changes nothing");
         let current = ok(&app, "get_week", json!({"isoYear": 2026, "isoWeek": 45})).await;
-        assert_eq!(current, saved, "revision and document are unchanged");
+        assert_eq!(
+            current,
+            with_empty_meal_reactions(&saved),
+            "revision and document are unchanged"
+        );
     }
 
     // The same document without strategyCards saves.
@@ -1354,7 +1380,7 @@ async fn revisions_from_before_the_upgrade_conflict() {
         );
         assert_ne!(saved["revision"], current["revision"]);
         let reread = ok(&app, "get_week", json!({"isoYear": 2026, "isoWeek": week})).await;
-        assert_eq!(reread, saved, "W{week}");
+        assert_eq!(reread, with_empty_meal_reactions(&saved), "W{week}");
     }
 }
 
@@ -1934,6 +1960,7 @@ async fn tool_results_match_old_and_inline_output_schemas() {
     use rmcp::handler::server::tool::schema_for_output as old;
     use sous::model::{
         Context, MealPage, MealRecord, ProfileSection, RevisedWeek, ShoppingDay, WeekPage,
+        WeekWithReactions,
     };
     let validator = |schema: &Value| jsonschema::validator_for(schema).unwrap();
     let old_schemas = |tool: &str| -> Value {
@@ -1944,12 +1971,27 @@ async fn tool_results_match_old_and_inline_output_schemas() {
             "get_meal" => serde_json::to_value(old::<MealRecord>()),
             "get_shopping_lists" => serde_json::to_value(old::<ShoppingDay>()),
             "update_profile_section" => serde_json::to_value(old::<ProfileSection>()),
+            "get_week" => serde_json::to_value(old::<WeekWithReactions>()),
             _ => serde_json::to_value(old::<RevisedWeek>()),
         }
         .unwrap()
     };
 
     let env = Env::with_fixtures().await;
+    {
+        // A member and a reaction, so the pointers below into them exist.
+        let mut c = env.writer().await;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO household_members (id, display_name, name_key) \
+             VALUES ('000000d1-0000-4000-8000-000000000001', 'Ana', 'ana'); \
+             INSERT INTO meal_reactions (meal_id, member_id, value) \
+             VALUES ('{CASSEROLE_DINNER}', '000000d1-0000-4000-8000-000000000001', 'like'), \
+                    ('000000c3-0000-4000-8000-000000000003', '000000d1-0000-4000-8000-000000000001', 'dislike');"
+        )))
+        .execute(&mut c)
+        .await
+        .unwrap();
+    }
     let app = env.app(journey_clock());
     let listed = modern(&app, "tools/list", json!({})).await["tools"].clone();
     let example: Value = serde_json::from_str(SAVE_EXAMPLE).unwrap();
@@ -1964,10 +2006,27 @@ async fn tool_results_match_old_and_inline_output_schemas() {
         ),
         ("get_context", json!({}), "/today"),
         ("get_context", json!({}), "/profile/sections/0/text"),
+        ("get_context", json!({}), "/members/0/id"),
         ("list_weeks", json!({}), "/weeks/0/isoYear"),
         ("get_week", week_args(44), "/document/week/id"),
+        ("get_week", week_args(41), "/mealReactions/0/mealId"),
+        (
+            "get_week",
+            week_args(41),
+            "/mealReactions/0/reactions/0/reaction",
+        ),
         ("search_meals", json!({"query": "casserole"}), "/meals/0/id"),
+        (
+            "search_meals",
+            json!({"query": "casserole"}),
+            "/meals/1/reactions/0/reaction",
+        ),
         ("get_meal", json!({"mealId": CASSEROLE_DINNER}), "/weekday"),
+        (
+            "get_meal",
+            json!({"mealId": CASSEROLE_DINNER}),
+            "/reactions/0/reaction",
+        ),
         (
             "get_shopping_lists",
             json!({"date": "2026-10-26"}),
@@ -2157,7 +2216,7 @@ async fn save_week_example_round_trips() {
     )
     .await;
     let fetched = ok(&app, "get_week", json!({"isoYear": 2026, "isoWeek": 46})).await;
-    assert_eq!(saved, fetched);
+    assert_eq!(with_empty_meal_reactions(&saved), fetched);
     assert_subset(&example, &fetched["document"], "document");
 
     // The example uses every optional part of the document.
@@ -2200,7 +2259,7 @@ async fn save_week_example_round_trips() {
         save_args(46, fetched["revision"].clone(), example),
     )
     .await;
-    assert_eq!(again, fetched);
+    assert_eq!(with_empty_meal_reactions(&again), fetched);
 }
 
 // ---- Household profile (feature 17) ----

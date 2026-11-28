@@ -2,9 +2,10 @@
 //!
 //! [`set_reaction`] and [`clear_reaction`] are the only code that writes `meal_reactions` outside the
 //! week replacement in `save`, which carries retained rows across it. Reactions are not part of a week's
-//! revision, its document or any MCP result.
-use crate::model::{Reaction, ReactionValue};
+//! revision or its document. MCP reads them (feature 24) but never writes them.
+use crate::model::{MemberReaction, Reaction, ReactionValue};
 use sqlx::{Row, SqliteConnection, SqlitePool};
+use std::collections::HashMap;
 
 /// Why a reaction could not be written.
 #[derive(Debug)]
@@ -123,6 +124,43 @@ async fn finish<T>(
             Err(error)
         }
     }
+}
+
+/// Current reactions to the given meals with each member's display name, grouped by meal id. Each group is
+/// ordered by the member's `name_key`, then id. Meals without reactions are absent from the map.
+pub async fn member_reactions_for(
+    conn: &mut SqliteConnection,
+    meal_ids: &[String],
+) -> Result<HashMap<String, Vec<MemberReaction>>, sqlx::Error> {
+    let mut grouped: HashMap<String, Vec<MemberReaction>> = HashMap::new();
+    if meal_ids.is_empty() {
+        return Ok(grouped);
+    }
+    let ids = serde_json::to_string(meal_ids).map_err(|error| sqlx::Error::Encode(error.into()))?;
+    let rows = sqlx::query(
+        "SELECT r.meal_id, r.member_id, h.display_name, r.value \
+         FROM meal_reactions r \
+         JOIN household_members h ON h.id = r.member_id \
+         WHERE r.meal_id IN (SELECT value FROM json_each(?1)) \
+         ORDER BY r.meal_id, h.name_key, h.id",
+    )
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in &rows {
+        let value: String = row.try_get("value")?;
+        let reaction = ReactionValue::parse(&value)
+            .ok_or_else(|| sqlx::Error::Decode(format!("bad reaction value {value:?}").into()))?;
+        grouped
+            .entry(row.try_get("meal_id")?)
+            .or_default()
+            .push(MemberReaction {
+                member_id: row.try_get("member_id")?,
+                display_name: row.try_get("display_name")?,
+                reaction,
+            });
+    }
+    Ok(grouped)
 }
 
 /// Reactions for the meals of week `week_id`, ordered by weekday, meal position, member `name_key`,

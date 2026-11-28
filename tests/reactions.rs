@@ -850,58 +850,6 @@ async fn page_embeds_only_its_own_weeks_reactions() {
     assert_eq!(data["reactions"], json!([reaction(other, BEN, "dislike")]));
 }
 
-/// A tool call over HTTP `/mcp`; returns `structuredContent`.
-async fn mcp_tool(app: &Router, tool: &str, args: Value) -> Value {
-    let meta = json!({
-        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-        "io.modelcontextprotocol/clientInfo": {"name": "sous-test", "version": "1.0.0"},
-        "io.modelcontextprotocol/clientCapabilities": {},
-    });
-    let body = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": tool, "arguments": args, "_meta": meta},
-    });
-    let request = Request::post("/mcp")
-        .header("host", "localhost")
-        .header("content-type", "application/json")
-        .header("accept", "application/json, text/event-stream")
-        .header("mcp-protocol-version", "2026-07-28")
-        .header("mcp-method", "tools/call")
-        .header("mcp-name", tool)
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    let response = app.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let reply: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(reply["result"]["isError"], false, "{tool}: {reply}");
-    reply["result"].clone()
-}
-
-#[tokio::test]
-async fn mcp_results_have_no_reactions_or_members() {
-    let env = Env::new().await;
-    let app = env.app();
-    put(&app, MON_BREAKFAST, ANA, "like").await;
-    put(&app, MON_BREAKFAST, BEN, "dislike").await;
-
-    let week = mcp_tool(&app, "get_week", json!({"isoYear": 2026, "isoWeek": 44})).await;
-    let meal = mcp_tool(&app, "get_meal", json!({"mealId": MON_BREAKFAST})).await;
-    let found = mcp_tool(&app, "search_meals", json!({"query": "Overnight Oats"})).await;
-    assert!(
-        found["structuredContent"]["meals"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["id"] == MON_BREAKFAST),
-        "the search must hit the breakfast"
-    );
-    for result in [&week, &meal, &found] {
-        assert!(!contains_key(result, "reactions"), "{result}");
-        assert!(!contains_key(result, "members"), "{result}");
-    }
-}
-
 #[tokio::test]
 async fn week_api_has_no_reactions() {
     let env = Env::new().await;

@@ -6,7 +6,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns the service's current date, its IANA timezone, and the current ISO week with its start and end dates and page path. Call this first to resolve relative dates such as \"today\" or \"three weeks ago\"; the server accepts only explicit YYYY-MM-DD dates. The result also includes the household profile: five sections (household, food, kitchen, planning, other), each with its text and revision. Read the profile before planning. Takes no arguments.",
+    "description": "Returns the service's current date, its IANA timezone, and the current ISO week with its start and end dates and page path. Call this first to resolve relative dates such as \"today\" or \"three weeks ago\"; the server accepts only explicit YYYY-MM-DD dates. The result also includes the household profile: five sections (household, food, kitchen, planning, other), each with its text and revision. Read the profile before planning. It also lists the household members (id and displayName, in display order); pass a member's id as memberId to search_meals to find the meals that member liked or disliked. Takes no arguments.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -47,6 +47,28 @@
             "path"
           ],
           "type": "object"
+        },
+        "members": {
+          "description": "Household members, ordered for display. Empty when no one has been added.",
+          "items": {
+            "description": "One household member, as the API returns it.",
+            "properties": {
+              "displayName": {
+                "description": "Current display name.",
+                "type": "string"
+              },
+              "id": {
+                "description": "Stable lowercase UUID.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "displayName"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "profile": {
           "description": "The household profile: always five sections, in display order.",
@@ -108,7 +130,8 @@
         "today",
         "timezone",
         "currentWeek",
-        "profile"
+        "profile",
+        "members"
       ],
       "type": "object"
     },
@@ -227,7 +250,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns the complete saved document of one ISO week (days, meals with steps, shopping lists, prep sessions with their weekday) plus its revision. Give isoYear and isoWeek together, or neither for the current week. Pass the revision back as expectedRevision to save_week. A week with no saved plan is week_not_found. For one day's shopping lists, use get_shopping_lists instead.",
+    "description": "Returns the complete saved document of one ISO week (days, meals with steps, shopping lists, prep sessions with their weekday) plus its revision. Give isoYear and isoWeek together, or neither for the current week. Pass the revision back as expectedRevision to save_week. mealReactions lists, for every meal in the document and in document order, the likes and dislikes household members recorded for it; it is read-only metadata, not part of the document or the revision, so leave it out of save_week. A week with no saved plan is week_not_found. For one day's shopping lists, use get_shopping_lists instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -596,6 +619,55 @@
           ],
           "type": "object"
         },
+        "mealReactions": {
+          "description": "One entry per meal of the document, in document order. Read-only metadata: not part of the\ndocument or the revision.",
+          "items": {
+            "description": "The reactions to one meal of a `get_week` document.",
+            "properties": {
+              "mealId": {
+                "description": "Id of a meal in the document.",
+                "type": "string"
+              },
+              "reactions": {
+                "description": "Every recorded reaction to this meal, in member display order; empty when there are none.",
+                "items": {
+                  "description": "One member's current reaction to one meal, as MCP returns it.",
+                  "properties": {
+                    "displayName": {
+                      "description": "The member's current display name.",
+                      "type": "string"
+                    },
+                    "memberId": {
+                      "description": "The member's id, as in get_context's members.",
+                      "type": "string"
+                    },
+                    "reaction": {
+                      "description": "Recorded by the user, never inferred.",
+                      "enum": [
+                        "like",
+                        "dislike"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "memberId",
+                    "displayName",
+                    "reaction"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "mealId",
+              "reactions"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "revision": {
           "description": "Opaque; derived from all persisted week content.",
           "type": "string"
@@ -603,7 +675,8 @@
       },
       "required": [
         "document",
-        "revision"
+        "revision",
+        "mealReactions"
       ],
       "type": "object"
     },
@@ -616,7 +689,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Finds meals whose name or description contains query as a literal, case-insensitive substring (wildcard characters match themselves; no fuzzy matching). fromDate and toDate bound the meal's date inclusively. At least a nonempty query or one date bound is required. Results span past and future weeks, newest date first, then meal position, and are paged with nextCursor/cursor. An empty result is a normal response; widen the date range yourself if appropriate. Use get_meal with a result's id for the full recipe.",
+    "description": "Finds saved meals. query matches meal names and descriptions as a literal, case-insensitive substring (wildcard characters match themselves; no fuzzy matching). fromDate and toDate bound the meal's date inclusively. memberId (a member id from get_context) and reaction (like or dislike) find meals with a recorded reaction: together, meals that member reacted to that way; memberId alone, meals that member liked or disliked; reaction alone, meals any member reacted to that way. Filters combine. At least one of a nonempty query, a date bound, memberId or reaction is required; an unknown memberId is member_not_found. Every result lists all recorded reactions to that meal, [] when there are none. Results span past and future weeks, newest date first, then meal position, and are paged with nextCursor/cursor; keep every filter the same when passing a cursor. An empty result is a normal response; widen the date range yourself if appropriate. Use get_meal with a result's id for the full recipe.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -646,8 +719,28 @@
             "null"
           ]
         },
+        "memberId": {
+          "description": "Restrict to meals this household member reacted to: a member id from get_context, a lowercase UUID.",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "query": {
-          "description": "Literal, case-insensitive text to find in meal names and descriptions. Required unless a date\nbound is given.",
+          "description": "Literal, case-insensitive text to find in meal names and descriptions. Required unless a date\nbound, memberId or reaction is given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reaction": {
+          "description": "Restrict to meals with this reaction: like or dislike.",
+          "enum": [
+            "like",
+            "dislike",
+            null
+          ],
           "type": [
             "string",
             "null"
@@ -694,6 +787,37 @@
               "name": {
                 "type": "string"
               },
+              "reactions": {
+                "description": "Every recorded reaction to this meal, in member display order; empty when there are none.",
+                "items": {
+                  "description": "One member's current reaction to one meal, as MCP returns it.",
+                  "properties": {
+                    "displayName": {
+                      "description": "The member's current display name.",
+                      "type": "string"
+                    },
+                    "memberId": {
+                      "description": "The member's id, as in get_context's members.",
+                      "type": "string"
+                    },
+                    "reaction": {
+                      "description": "Recorded by the user, never inferred.",
+                      "enum": [
+                        "like",
+                        "dislike"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "memberId",
+                    "displayName",
+                    "reaction"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "type": {
                 "type": "string"
               },
@@ -709,7 +833,8 @@
               "date",
               "isoYear",
               "isoWeek",
-              "weekPath"
+              "weekPath",
+              "reactions"
             ],
             "type": "object"
           },
@@ -737,7 +862,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns one saved meal with every field: description, ordered recipe steps, timings, tip, nutrition, plus the meal's date, weekday, ISO week and week page path. The recipe is the one stored on that dated meal. Unknown ids are meal_not_found.",
+    "description": "Returns one saved meal with every field: description, ordered recipe steps, timings, tip, nutrition, plus the meal's date, weekday, ISO week and week page path, and reactions: the likes and dislikes household members recorded for this meal, [] when there are none. The recipe and the reactions are those stored on that dated meal. Unknown ids are meal_not_found.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -812,6 +937,37 @@
           "format": "double",
           "type": "number"
         },
+        "reactions": {
+          "description": "Every recorded reaction to this meal, in member display order; empty when there are none.",
+          "items": {
+            "description": "One member's current reaction to one meal, as MCP returns it.",
+            "properties": {
+              "displayName": {
+                "description": "The member's current display name.",
+                "type": "string"
+              },
+              "memberId": {
+                "description": "The member's id, as in get_context's members.",
+                "type": "string"
+              },
+              "reaction": {
+                "description": "Recorded by the user, never inferred.",
+                "enum": [
+                  "like",
+                  "dislike"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "memberId",
+              "displayName",
+              "reaction"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "steps": {
           "items": {
             "properties": {
@@ -864,7 +1020,8 @@
         "weekday",
         "isoYear",
         "isoWeek",
-        "weekPath"
+        "weekPath",
+        "reactions"
       ],
       "type": "object"
     },

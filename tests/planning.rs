@@ -712,7 +712,7 @@ async fn list_weeks_page_rejects_bad_arguments() {
         "invalid_input"
     );
     // A cursor from search_meals is not accepted by list_weeks.
-    let found = queries::search_meals(&rp, Some("casserole"), None, None, page(Some(1), None))
+    let found = search_meals_in(&rp, Some("casserole"), None, None, page(Some(1), None))
         .await
         .unwrap();
     assert_eq!(
@@ -723,13 +723,30 @@ async fn list_weeks_page_rejects_bad_arguments() {
 
 // ---- tests: search_meals ----
 
+/// `queries::search_meals` with the query and date filters only.
+async fn search_meals_in(
+    pool: &SqlitePool,
+    query: Option<&str>,
+    from: Option<chrono::NaiveDate>,
+    to: Option<chrono::NaiveDate>,
+    page: PageRequest,
+) -> Result<sous::model::MealPage, QueryError> {
+    let search = queries::MealSearch {
+        query,
+        from,
+        to,
+        ..Default::default()
+    };
+    queries::search_meals(pool, search, page).await
+}
+
 async fn search(
     pool: &SqlitePool,
     query: Option<&str>,
     from: Option<chrono::NaiveDate>,
     to: Option<chrono::NaiveDate>,
 ) -> Vec<String> {
-    let p = queries::search_meals(pool, query, from, to, page(Some(100), None))
+    let p = search_meals_in(pool, query, from, to, page(Some(100), None))
         .await
         .unwrap();
     assert!(p.next_cursor.is_none());
@@ -759,13 +776,13 @@ async fn search_meals_matches_literally_and_case_insensitively() {
             .is_empty()
     );
 
-    let none = queries::search_meals(&rp, Some("zzz"), None, None, page(None, None))
+    let none = search_meals_in(&rp, Some("zzz"), None, None, page(None, None))
         .await
         .unwrap();
     assert!(none.meals.is_empty());
     assert!(to_json(&none)["nextCursor"].is_null());
 
-    let hits = queries::search_meals(&rp, Some("casserole"), None, None, page(None, None))
+    let hits = search_meals_in(&rp, Some("casserole"), None, None, page(None, None))
         .await
         .unwrap();
     assert_eq!(
@@ -773,7 +790,7 @@ async fn search_meals_matches_literally_and_case_insensitively() {
         json!({
             "id": meal(2), "name": "Leftover bowl", "description": "Reheated CASSEROLE with greens",
             "type": "Lunch", "date": "2026-10-09", "isoYear": 2026, "isoWeek": 41,
-            "weekPath": "/2026/41",
+            "weekPath": "/2026/41", "reactions": [],
         })
     );
 }
@@ -852,14 +869,14 @@ async fn search_meals_requires_a_criterion() {
     let t = TestDb::full().await;
     let rp = t.reader().await;
     for query in [None, Some("")] {
-        let r = queries::search_meals(&rp, query, None, None, page(None, None)).await;
+        let r = search_meals_in(&rp, query, None, None, page(None, None)).await;
         assert_eq!(code(r), "invalid_input", "{query:?}");
     }
-    let r = queries::search_meals(&rp, Some("x"), None, None, page(Some(0), None)).await;
+    let r = search_meals_in(&rp, Some("x"), None, None, page(Some(0), None)).await;
     assert_eq!(code(r), "invalid_input");
-    let r = queries::search_meals(&rp, Some("x"), None, None, page(Some(101), None)).await;
+    let r = search_meals_in(&rp, Some("x"), None, None, page(Some(101), None)).await;
     assert_eq!(code(r), "invalid_input");
-    let r = queries::search_meals(
+    let r = search_meals_in(
         &rp,
         Some("x"),
         Some(d(2026, 10, 2)),
@@ -878,7 +895,7 @@ async fn search_meals_pages_without_skips_or_repeats() {
     let mut pages = 0;
     let mut cursor: Option<String> = None;
     loop {
-        let p = queries::search_meals(
+        let p = search_meals_in(
             &rp,
             Some("casserole"),
             None,
@@ -900,11 +917,11 @@ async fn search_meals_pages_without_skips_or_repeats() {
 
     // Paging splits a single day at its position order too.
     let day = (Some(d(2026, 9, 16)), Some(d(2026, 9, 16)));
-    let first = queries::search_meals(&rp, None, day.0, day.1, page(Some(1), None))
+    let first = search_meals_in(&rp, None, day.0, day.1, page(Some(1), None))
         .await
         .unwrap();
     assert_eq!(ids(&first.meals, |m| &m.id), [meal(5)]);
-    let second = queries::search_meals(
+    let second = search_meals_in(
         &rp,
         None,
         day.0,
@@ -917,7 +934,7 @@ async fn search_meals_pages_without_skips_or_repeats() {
     assert!(second.next_cursor.is_none());
 
     // A page that exactly empties the matches has no cursor.
-    let exact = queries::search_meals(&rp, Some("casserole"), None, None, page(Some(3), None))
+    let exact = search_meals_in(&rp, Some("casserole"), None, None, page(Some(3), None))
         .await
         .unwrap();
     assert_eq!(exact.meals.len(), 3);
@@ -928,7 +945,7 @@ async fn search_meals_pages_without_skips_or_repeats() {
 async fn search_meals_cursor_survives_inserted_meals() {
     let t = TestDb::full().await;
     let rp = t.reader().await;
-    let first = queries::search_meals(&rp, Some("casserole"), None, None, page(Some(1), None))
+    let first = search_meals_in(&rp, Some("casserole"), None, None, page(Some(1), None))
         .await
         .unwrap();
     assert_eq!(ids(&first.meals, |m| &m.id), [meal(2)]);
@@ -948,7 +965,7 @@ async fn search_meals_cursor_survives_inserted_meals() {
     let mut seen = ids(&first.meals, |m| &m.id);
     let mut cursor = first.next_cursor;
     while let Some(c) = cursor {
-        let p = queries::search_meals(&rp, Some("casserole"), None, None, page(Some(1), Some(&c)))
+        let p = search_meals_in(&rp, Some("casserole"), None, None, page(Some(1), Some(&c)))
             .await
             .unwrap();
         seen.extend(ids(&p.meals, |m| &m.id));
@@ -966,14 +983,14 @@ async fn search_meals_cursor_survives_inserted_meals() {
 async fn search_meals_rejects_foreign_cursors() {
     let t = TestDb::full().await;
     let rp = t.reader().await;
-    let cursor = queries::search_meals(&rp, Some("casserole"), None, None, page(Some(1), None))
+    let cursor = search_meals_in(&rp, Some("casserole"), None, None, page(Some(1), None))
         .await
         .unwrap()
         .next_cursor
         .unwrap();
     let with = |query: Option<&'static str>, from, to, c: String| {
         let rp = rp.clone();
-        async move { queries::search_meals(&rp, query, from, to, page(Some(1), Some(&c))).await }
+        async move { search_meals_in(&rp, query, from, to, page(Some(1), Some(&c))).await }
     };
     assert!(
         with(Some("casserole"), None, None, cursor.clone())
@@ -1040,6 +1057,7 @@ async fn get_meal_returns_every_field() {
             {"id": "000000c4-0000-4000-8000-000000000004", "text": "Bake 35 min until golden."},
         ],
         "date": "2026-10-07", "weekday": 3, "isoYear": 2026, "isoWeek": 41, "weekPath": "/2026/41",
+        "reactions": [],
     });
     assert_eq!(to_json(&record), expected);
 
@@ -1051,7 +1069,14 @@ async fn get_meal_returns_every_field() {
         .find(|m| m["id"] == meal(1))
         .unwrap();
     let mut from_record = to_json(&record);
-    for key in ["date", "weekday", "isoYear", "isoWeek", "weekPath"] {
+    for key in [
+        "date",
+        "weekday",
+        "isoYear",
+        "isoWeek",
+        "weekPath",
+        "reactions",
+    ] {
         from_record.as_object_mut().unwrap().remove(key);
     }
     assert_eq!(&from_record, in_week);
@@ -1242,7 +1267,7 @@ async fn database_errors_are_safe() {
         queries::list_weeks_page(&pool, None, None, page(None, None))
             .await
             .unwrap_err(),
-        queries::search_meals(&pool, Some("x"), None, None, page(None, None))
+        search_meals_in(&pool, Some("x"), None, None, page(None, None))
             .await
             .unwrap_err(),
         queries::get_meal(&pool, &meal(1)).await.unwrap_err(),

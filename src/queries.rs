@@ -2,11 +2,12 @@
 use crate::calendar::{iso_week_of, week_dates, week_path};
 use crate::members::list_members_in;
 use crate::model::{
-    Day, MarkedDay, Meal, MealHit, MealPage, MealRecord, Member, PlannedWeek, PrepSession,
-    PrepTask, Reaction, Reminder, RevisedWeek, ShoppingCategory, ShoppingDay, ShoppingItem,
-    ShoppingList, Step, StoredWeek, Week, WeekDocument, WeekPage, WeekSummary, YearListing,
+    Day, MarkedDay, Meal, MealHit, MealPage, MealReactions, MealRecord, Member, PlannedWeek,
+    PrepSession, PrepTask, Reaction, ReactionValue, Reminder, RevisedWeek, ShoppingCategory,
+    ShoppingDay, ShoppingItem, ShoppingList, Step, StoredWeek, Week, WeekDocument, WeekPage,
+    WeekSummary, WeekWithReactions, YearListing,
 };
-use crate::reactions::reactions_in_week;
+use crate::reactions::{member_reactions_for, reactions_in_week};
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -31,6 +32,7 @@ pub enum QueryError {
     InvalidInput(String),
     WeekNotFound,
     MealNotFound,
+    MemberNotFound,
     RevisionConflict(Conflict),
     /// Logged server-side; never shown.
     Database(sqlx::Error),
@@ -43,12 +45,14 @@ impl From<sqlx::Error> for QueryError {
 }
 
 impl QueryError {
-    /// `invalid_input`, `week_not_found`, `meal_not_found`, `revision_conflict` or `service_unavailable`.
+    /// `invalid_input`, `week_not_found`, `meal_not_found`, `member_not_found`, `revision_conflict` or
+    /// `service_unavailable`.
     pub fn code(&self) -> &'static str {
         match self {
             QueryError::InvalidInput(_) => "invalid_input",
             QueryError::WeekNotFound => "week_not_found",
             QueryError::MealNotFound => "meal_not_found",
+            QueryError::MemberNotFound => "member_not_found",
             QueryError::RevisionConflict(_) => "revision_conflict",
             QueryError::Database(_) => "service_unavailable",
         }
@@ -60,6 +64,7 @@ impl QueryError {
             QueryError::InvalidInput(message) => message.clone(),
             QueryError::WeekNotFound => "No meal plan for this week.".into(),
             QueryError::MealNotFound => "No meal with this id.".into(),
+            QueryError::MemberNotFound => "No household member with this id.".into(),
             QueryError::RevisionConflict(Conflict::AlreadySaved) => "A plan is already saved for this week. Fetch it with get_week and resubmit with its revision.".into(),
             QueryError::RevisionConflict(Conflict::NotSaved) => {
                 "No plan is saved for this week. Omit expectedRevision to create it.".into()
@@ -226,6 +231,54 @@ pub async fn get_week(
     Ok(RevisedWeek { revision, document })
 }
 
+/// `get_week` for MCP: the document, its revision and the reactions to its meals, from one read snapshot.
+pub async fn get_week_with_reactions(
+    pool: &SqlitePool,
+    iso_year: i32,
+    iso_week: u32,
+) -> Result<WeekWithReactions, QueryError> {
+    get_week_with_reactions_paused(pool, iso_year, iso_week, std::future::ready(())).await
+}
+
+/// Test seam: `pause` is awaited after the document and revision are read (the snapshot is open) and before
+/// the reactions are read.
+#[doc(hidden)]
+pub async fn get_week_with_reactions_paused(
+    pool: &SqlitePool,
+    iso_year: i32,
+    iso_week: u32,
+    pause: impl std::future::Future<Output = ()>,
+) -> Result<WeekWithReactions, QueryError> {
+    if week_dates(iso_year, iso_week).is_none() {
+        return invalid("isoYear and isoWeek are not a valid ISO week");
+    }
+    let mut tx = pool.begin().await?;
+    let Some(document) = load_week_in(&mut tx, iso_year, iso_week).await? else {
+        return Err(QueryError::WeekNotFound);
+    };
+    let revision = week_revision(&mut tx, &document.week.id).await?;
+    pause.await;
+    let meal_ids: Vec<String> = document
+        .days
+        .iter()
+        .flat_map(|day| day.meals.iter().map(|meal| meal.id.clone()))
+        .collect();
+    let mut grouped = member_reactions_for(&mut tx, &meal_ids).await?;
+    tx.commit().await?;
+    let meal_reactions = meal_ids
+        .into_iter()
+        .map(|meal_id| MealReactions {
+            reactions: grouped.remove(&meal_id).unwrap_or_default(),
+            meal_id,
+        })
+        .collect();
+    Ok(WeekWithReactions {
+        document,
+        revision,
+        meal_reactions,
+    })
+}
+
 const DEFAULT_LIMIT: u32 = 20;
 const MAX_LIMIT: u32 = 100;
 
@@ -251,6 +304,10 @@ struct Filters {
     from: Option<String>,
     to: Option<String>,
     query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    member_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reaction: Option<String>,
 }
 
 impl Filters {
@@ -259,12 +316,16 @@ impl Filters {
         from: Option<NaiveDate>,
         to: Option<NaiveDate>,
         query: Option<&str>,
+        member_id: Option<&str>,
+        reaction: Option<&str>,
     ) -> Self {
         Filters {
             tool: tool.to_string(),
             from: from.map(date_text),
             to: to.map(date_text),
             query: query.map(str::to_string),
+            member_id: member_id.map(str::to_string),
+            reaction: reaction.map(str::to_string),
         }
     }
 }
@@ -322,7 +383,7 @@ pub async fn list_weeks_page(
 ) -> Result<WeekPage, QueryError> {
     check_range(from, to)?;
     let limit = page_limit(&page)?;
-    let filters = Filters::new("list_weeks", from, to, None);
+    let filters = Filters::new("list_weeks", from, to, None, None, None);
     let after: (i32, u32) = match &page.cursor {
         Some(cursor) => decode_cursor(cursor, &filters)?,
         None => (10_000, 0),
@@ -384,21 +445,48 @@ fn meal_bound(date: NaiveDate) -> (i32, u32, u32) {
     (year, week, date.weekday().number_from_monday())
 }
 
-/// Literal, Unicode case-insensitive substring search over meal names and descriptions.
+/// Filters of `search_meals`. An empty `query` counts as omitted.
+#[derive(Debug, Default, Clone)]
+pub struct MealSearch<'a> {
+    pub query: Option<&'a str>,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub member_id: Option<&'a str>,
+    pub reaction: Option<ReactionValue>,
+}
+
+/// Literal, Unicode case-insensitive substring search over meal names and descriptions, optionally
+/// restricted to meals with a recorded reaction.
 pub async fn search_meals(
     pool: &SqlitePool,
-    query: Option<&str>,
-    from: Option<NaiveDate>,
-    to: Option<NaiveDate>,
+    search: MealSearch<'_>,
     page: PageRequest,
 ) -> Result<MealPage, QueryError> {
+    let MealSearch {
+        query,
+        from,
+        to,
+        member_id,
+        reaction,
+    } = search;
+    if let Some(member_id) = member_id
+        && !is_canonical_uuid(member_id)
+    {
+        return invalid("memberId must be a lowercase UUID");
+    }
     check_range(from, to)?;
     let limit = page_limit(&page)?;
     let query = query.filter(|q| !q.is_empty());
-    if query.is_none() && from.is_none() && to.is_none() {
-        return invalid("query, fromDate or toDate is required");
+    if query.is_none()
+        && from.is_none()
+        && to.is_none()
+        && member_id.is_none()
+        && reaction.is_none()
+    {
+        return invalid("query, fromDate, toDate, memberId or reaction is required");
     }
-    let filters = Filters::new("search_meals", from, to, query);
+    let reaction = reaction.map(ReactionValue::as_str);
+    let filters = Filters::new("search_meals", from, to, query, member_id, reaction);
     let mut after: MealKey = match &page.cursor {
         Some(cursor) => decode_cursor(cursor, &filters)?,
         None => (10_000, 0, 0, -1, String::new()),
@@ -408,6 +496,15 @@ pub async fn search_meals(
     let upper = to.map_or((9_999, 99, 9), meal_bound);
 
     let mut tx = pool.begin().await?;
+    if let Some(member_id) = member_id
+        && sqlx::query("SELECT 1 FROM household_members WHERE id = ?")
+            .bind(member_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_none()
+    {
+        return Err(QueryError::MemberNotFound);
+    }
     let mut found: Vec<(MealHit, MealKey)> = Vec::new();
     'scan: loop {
         let rows = sqlx::query(
@@ -419,6 +516,9 @@ pub async fn search_meals(
                AND ((w.iso_year, w.iso_week, d.weekday) < (?7, ?8, ?9) \
                     OR ((w.iso_year, w.iso_week, d.weekday) = (?7, ?8, ?9) \
                         AND (m.position > ?10 OR (m.position = ?10 AND m.id > ?11)))) \
+               AND ((?13 IS NULL AND ?14 IS NULL) OR EXISTS (SELECT 1 FROM meal_reactions r \
+                    WHERE r.meal_id = m.id \
+                      AND (?13 IS NULL OR r.member_id = ?13) AND (?14 IS NULL OR r.value = ?14))) \
              ORDER BY w.iso_year DESC, w.iso_week DESC, d.weekday DESC, m.position ASC, m.id ASC \
              LIMIT ?12",
         )
@@ -434,6 +534,8 @@ pub async fn search_meals(
         .bind(after.3)
         .bind(&after.4)
         .bind(MEAL_BATCH)
+        .bind(member_id)
+        .bind(reaction)
         .fetch_all(&mut *tx)
         .await?;
         let fetched = rows.len() as i64;
@@ -467,6 +569,7 @@ pub async fn search_meals(
                     iso_year: key.0,
                     iso_week: key.1,
                     week_path: week_path(key.0, key.1),
+                    reactions: Vec::new(),
                 },
                 key,
             ));
@@ -478,10 +581,14 @@ pub async fn search_meals(
             break;
         }
     }
-    tx.commit().await?;
-
     let has_more = found.len() > limit;
     found.truncate(limit);
+    let meal_ids: Vec<String> = found.iter().map(|(hit, _)| hit.id.clone()).collect();
+    let mut grouped = member_reactions_for(&mut tx, &meal_ids).await?;
+    tx.commit().await?;
+    for (hit, _) in &mut found {
+        hit.reactions = grouped.remove(&hit.id).unwrap_or_default();
+    }
     let next_cursor = match found.last() {
         Some((_, key)) if has_more => Some(encode_cursor(filters, key.clone())),
         _ => None,
@@ -512,6 +619,10 @@ pub async fn get_meal(pool: &SqlitePool, meal_id: &str) -> Result<MealRecord, Qu
     let iso_week: u32 = location.get("iso_week");
     let weekday: u32 = location.get("weekday");
     let document = load_week_in(&mut tx, iso_year, iso_week).await?;
+    let reactions = member_reactions_for(&mut tx, &[meal_id.to_owned()])
+        .await?
+        .remove(meal_id)
+        .unwrap_or_default();
     tx.commit().await?;
 
     let day = document
@@ -529,6 +640,7 @@ pub async fn get_meal(pool: &SqlitePool, meal_id: &str) -> Result<MealRecord, Qu
         iso_year,
         iso_week,
         week_path: week_path(iso_year, iso_week),
+        reactions,
     })
 }
 

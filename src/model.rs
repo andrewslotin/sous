@@ -304,6 +304,8 @@ pub struct Context {
     pub current_week: WeekSummary,
     /// The household profile: always five sections, in display order.
     pub profile: Profile,
+    /// Household members, ordered for display. Empty when no one has been added.
+    pub members: Vec<Member>,
 }
 
 /// One of the five fixed profile sections, in display order.
@@ -376,10 +378,12 @@ pub struct Profile {
 }
 
 /// One household member, as the API returns it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
+    /// Stable lowercase UUID.
     pub id: String,
+    /// Current display name.
     pub display_name: String,
 }
 
@@ -390,7 +394,7 @@ pub struct MemberList {
 }
 
 /// A stored reaction value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ReactionValue {
     Like,
@@ -423,6 +427,40 @@ pub struct Reaction {
     pub meal_id: String,
     pub member_id: String,
     pub value: ReactionValue,
+}
+
+/// One member's current reaction to one meal, as MCP returns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberReaction {
+    /// The member's id, as in get_context's members.
+    pub member_id: String,
+    /// The member's current display name.
+    pub display_name: String,
+    /// Recorded by the user, never inferred.
+    pub reaction: ReactionValue,
+}
+
+/// The reactions to one meal of a `get_week` document.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MealReactions {
+    /// Id of a meal in the document.
+    pub meal_id: String,
+    /// Every recorded reaction to this meal, in member display order; empty when there are none.
+    pub reactions: Vec<MemberReaction>,
+}
+
+/// `get_week`: a complete week document, its revision, and the reactions to its meals.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WeekWithReactions {
+    pub document: WeekDocument,
+    /// Opaque; derived from all persisted week content.
+    pub revision: String,
+    /// One entry per meal of the document, in document order. Read-only metadata: not part of the
+    /// document or the revision.
+    pub meal_reactions: Vec<MealReactions>,
 }
 
 /// One stored week in `list_weeks`.
@@ -469,6 +507,8 @@ pub struct MealHit {
     pub iso_year: i32,
     pub iso_week: u32,
     pub week_path: String,
+    /// Every recorded reaction to this meal, in member display order; empty when there are none.
+    pub reactions: Vec<MemberReaction>,
 }
 
 /// `search_meals` page: date descending, then meal position, then id.
@@ -491,6 +531,8 @@ pub struct MealRecord {
     pub iso_year: i32,
     pub iso_week: u32,
     pub week_path: String,
+    /// Every recorded reaction to this meal, in member display order; empty when there are none.
+    pub reactions: Vec<MemberReaction>,
 }
 
 /// `get_shopping_lists`: the lists assigned to one date.
