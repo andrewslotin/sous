@@ -30,3 +30,4 @@ Implement features in the order below. Each iteration includes its own verificat
 | 22 | [Household members](features/022-household-members.md) | Done | 19 |
 | 23 | [Meal reactions](features/023-meal-reactions.md) | Done | 22 |
 | 24 | [Reaction-aware MCP planning](features/024-reaction-aware-mcp-planning.md) | Done | 15, 23 |
+| 25 | [Quiet member selector](features/025-quiet-member-selector.md) | Planned | 22, 23 |
