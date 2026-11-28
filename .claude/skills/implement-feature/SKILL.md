@@ -42,7 +42,9 @@ stand on its own:
   sections of `Cargo.toml`: one agent owns `[dependencies]`, another owns `[build-dependencies]`.
 - **The contract between agents:** exact Rust signatures and the JSON document shape, extended from the existing
   `src/model.rs`. Pin any fixture rows (ids, positions, text) that more than one agent's tests rely on. For
-  `web/` work, pin the DOM tree, class names and the CSS spacing (margins or gaps) the tests will measure.
+  `web/` work, pin the DOM tree, class names and the CSS spacing (margins or gaps) the tests will measure. When a
+  control acts on something that loads asynchronously, pin what it does while that is still loading. In feature 23,
+  Codex caught a prompt that couldn't move focus to footer choices that hadn't loaded yet.
   Reread the brief for self-contradictions before launch.
 - **Tasks:** a numbered list per agent. Quote spec phrases verbatim and take the narrowest reading of an ambiguous
   one. Feature 2's "available-week links" grew into a full week list that the user then had removed.
@@ -88,7 +90,9 @@ cargo test --test browser -- --ignored
 ```
 
 Read the key new code: the migration, the handlers, the queries and the changed JSX/CSS. Compare it with the spec
-and the reference, and catch scope creep or gaps before asking Codex to review.
+and the reference, and catch scope creep or gaps before asking Codex to review. Check the brief's test map item by
+item against the test names the workers added. Send any missing test back to its owner. In feature 23, the
+backend worker reported done without the page-scope and MCP-shape tests.
 
 Sweep the docs, not just the files the spec names. Grep the README and `docs/` (design, OpenAPI,
 MCP guide) for every route, payload and test name the feature changed. Fix stale current-contract references.
