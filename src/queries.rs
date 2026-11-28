@@ -1,10 +1,12 @@
 //! Application queries.
 use crate::calendar::{iso_week_of, week_dates, week_path};
+use crate::members::list_members_in;
 use crate::model::{
-    Day, MarkedDay, Meal, MealHit, MealPage, MealRecord, PlannedWeek, PrepSession, PrepTask,
-    Reminder, RevisedWeek, ShoppingCategory, ShoppingDay, ShoppingItem, ShoppingList, Step,
-    StoredWeek, Week, WeekDocument, WeekPage, WeekSummary, YearListing,
+    Day, MarkedDay, Meal, MealHit, MealPage, MealRecord, Member, PlannedWeek, PrepSession,
+    PrepTask, Reaction, Reminder, RevisedWeek, ShoppingCategory, ShoppingDay, ShoppingItem,
+    ShoppingList, Step, StoredWeek, Week, WeekDocument, WeekPage, WeekSummary, YearListing,
 };
+use crate::reactions::reactions_in_week;
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -687,30 +689,52 @@ pub async fn calendar_data(pool: &SqlitePool) -> Result<CalendarData, sqlx::Erro
     Ok(data)
 }
 
-/// The week's document (`None` if no `weeks` row) and the calendar data, from one read transaction.
+/// What a week page reads in one read transaction.
+pub struct WeekPageData {
+    /// `None` if no `weeks` row.
+    pub document: Option<WeekDocument>,
+    pub calendar: CalendarData,
+    /// Always read; empty only when there are no members.
+    pub members: Vec<Member>,
+    /// Empty when `document` is `None`.
+    pub reactions: Vec<Reaction>,
+}
+
+/// The week's document, the calendar data, the household members and the week's reactions, from one read
+/// transaction.
 pub async fn load_week_page(
     pool: &SqlitePool,
     iso_year: i32,
     iso_week: u32,
-) -> Result<(Option<WeekDocument>, CalendarData), sqlx::Error> {
+) -> Result<WeekPageData, sqlx::Error> {
     load_week_page_with_pause(pool, iso_year, iso_week, std::future::ready(())).await
 }
 
 /// Test seam for snapshot tests: `pause` is awaited after the week document has been read (the read snapshot
-/// is open) and before the calendar data is read.
+/// is open) and before the calendar data, members and reactions are read.
 #[doc(hidden)]
 pub async fn load_week_page_with_pause(
     pool: &SqlitePool,
     iso_year: i32,
     iso_week: u32,
     pause: impl std::future::Future<Output = ()>,
-) -> Result<(Option<WeekDocument>, CalendarData), sqlx::Error> {
+) -> Result<WeekPageData, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let document = load_week_in(&mut tx, iso_year, iso_week).await?;
     pause.await;
     let calendar = calendar_data_in(&mut tx).await?;
+    let members = list_members_in(&mut tx).await?;
+    let reactions = match &document {
+        Some(document) => reactions_in_week(&mut tx, &document.week.id).await?,
+        None => Vec::new(),
+    };
     tx.commit().await?;
-    Ok((document, calendar))
+    Ok(WeekPageData {
+        document,
+        calendar,
+        members,
+        reactions,
+    })
 }
 
 async fn load_week_paused(

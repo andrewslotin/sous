@@ -3,7 +3,7 @@
   "info": {
     "title": "Sous API",
     "version": "1",
-    "description": "JSON API for weekly meal plans, the household profile and household members. The week and year routes only read; the two write routes save a section of the household profile and introduce a household member. The week document format version is the `schemaVersion` field. Every response carries `Cache-Control: no-store`. No cross-origin access is enabled, and Sous never answers a CORS preflight."
+    "description": "JSON API for weekly meal plans, the household profile and household members. The week and year routes only read; the write routes save a section of the household profile, introduce a household member, and set or clear one member's like or dislike of one meal. The week document format version is the `schemaVersion` field. Every response carries `Cache-Control: no-store`. No cross-origin access is enabled, and Sous never answers a CORS preflight."
   },
   "paths": {
     "/api/{year}/{week}": {
@@ -1307,6 +1307,457 @@
         }
       }
     },
+    "/api/meals/{mealId}/reactions/{memberId}": {
+      "put": {
+        "operationId": "setMealReaction",
+        "summary": "Set one member's reaction to one meal.",
+        "description": "Creates or replaces the like or dislike of one household member for one stored meal occurrence, and returns the stored state. Setting the same value again succeeds and changes nothing. The write is unconditional: there is no revision token, and the week's revision does not change. A meal in any stored week is eligible; no date is sent. The endpoint does not authenticate the member: anyone who can reach it and knows a member ID can change that member's reaction. The request must pass the same Host and Origin checks as `/mcp` and `PUT /api/profile/{key}` (403 `forbidden` otherwise), must be `application/json` (case-insensitive, parameters allowed), and the body must be at most 64 KiB. Checks run in this order: 403, 400 (path), 404 `meal_not_found`, 404 `member_not_found`, 415, 413, 400 (body), 503. An instance without a write configuration answers 503. Methods other than PUT and DELETE answer 405 with `Allow: PUT,DELETE` and no JSON body.",
+        "parameters": [
+          {
+            "name": "mealId",
+            "in": "path",
+            "required": true,
+            "description": "The meal's ID, a lowercase hyphenated UUID.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "memberId",
+            "in": "path",
+            "required": true,
+            "description": "The household member's ID, a lowercase hyphenated UUID.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetReaction"
+              },
+              "example": {
+                "value": "like"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The reaction as now stored.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reaction"
+                },
+                "example": {
+                  "mealId": "6c1f0a52-3b7e-4d19-8a40-5e2d9b7c1f03",
+                  "memberId": "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+                  "value": "like"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Either path segment is not a lowercase UUID, or the body is not a JSON object with exactly a `value` of `like` or `dislike` (case-sensitive).",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_input": {
+                    "summary": "Malformed body",
+                    "value": {
+                      "error": {
+                        "code": "invalid_input",
+                        "message": "The body must be a JSON object with a value of \"like\" or \"dislike\", and no other fields."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Host or Origin header is not allowed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "Host or Origin not allowed",
+                    "value": {
+                      "error": {
+                        "code": "forbidden",
+                        "message": "This request is not allowed."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No meal has this ID (`meal_not_found`, checked first), or no household member has this ID (`member_not_found`).",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "meal_not_found": {
+                    "summary": "Unknown meal",
+                    "value": {
+                      "error": {
+                        "code": "meal_not_found",
+                        "message": "No such meal."
+                      }
+                    }
+                  },
+                  "member_not_found": {
+                    "summary": "Unknown member",
+                    "value": {
+                      "error": {
+                        "code": "member_not_found",
+                        "message": "No such household member."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Only PUT and DELETE are supported (`Allow: PUT,DELETE`). No JSON body is guaranteed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 64 KiB, with or without a `Content-Length` header.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "payload_too_large": {
+                    "summary": "Body over 64 KiB",
+                    "value": {
+                      "error": {
+                        "code": "payload_too_large",
+                        "message": "The request body must be at most 64 KiB."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The `Content-Type` is not `application/json`.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "unsupported_media_type": {
+                    "summary": "Wrong media type",
+                    "value": {
+                      "error": {
+                        "code": "unsupported_media_type",
+                        "message": "The request body must be application/json."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable, or this instance has no write configuration. The body never contains database details.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "service_unavailable": {
+                    "summary": "Database error",
+                    "value": {
+                      "error": {
+                        "code": "service_unavailable",
+                        "message": "Meal plans are temporarily unavailable."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearMealReaction",
+        "summary": "Clear one member's reaction to one meal.",
+        "description": "Removes only the reaction of this member for this meal. It succeeds with 204 whether or not the pair had a reaction, so clearing is idempotent. Any request body and content type are ignored. There is no revision token, and the week's revision does not change. The request must pass the same Host and Origin checks as `PUT /api/profile/{key}` (403 `forbidden` otherwise). Checks run in this order: 403, 400, 404 `meal_not_found`, 404 `member_not_found`, 503. An instance without a write configuration answers 503. Methods other than PUT and DELETE answer 405 with `Allow: PUT,DELETE` and no JSON body.",
+        "parameters": [
+          {
+            "name": "mealId",
+            "in": "path",
+            "required": true,
+            "description": "The meal's ID, a lowercase hyphenated UUID.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "memberId",
+            "in": "path",
+            "required": true,
+            "description": "The household member's ID, a lowercase hyphenated UUID.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The member has no reaction to the meal now. The body is empty.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Either path segment is not a lowercase UUID.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_input": {
+                    "summary": "Malformed path",
+                    "value": {
+                      "error": {
+                        "code": "invalid_input",
+                        "message": "The meal and member ids must be lowercase UUIDs."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Host or Origin header is not allowed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "forbidden": {
+                    "summary": "Host or Origin not allowed",
+                    "value": {
+                      "error": {
+                        "code": "forbidden",
+                        "message": "This request is not allowed."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No meal has this ID (`meal_not_found`, checked first), or no household member has this ID (`member_not_found`).",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "meal_not_found": {
+                    "summary": "Unknown meal",
+                    "value": {
+                      "error": {
+                        "code": "meal_not_found",
+                        "message": "No such meal."
+                      }
+                    }
+                  },
+                  "member_not_found": {
+                    "summary": "Unknown member",
+                    "value": {
+                      "error": {
+                        "code": "member_not_found",
+                        "message": "No such household member."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Only PUT and DELETE are supported (`Allow: PUT,DELETE`). No JSON body is guaranteed.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unavailable, or this instance has no write configuration. The body never contains database details.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "service_unavailable": {
+                    "summary": "Database error",
+                    "value": {
+                      "error": {
+                        "code": "service_unavailable",
+                        "message": "Meal plans are temporarily unavailable."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/{segment}": {
       "get": {
         "operationId": "getYearOrDate",
@@ -2057,7 +2508,9 @@
                   "unsupported_media_type",
                   "payload_too_large",
                   "invalid_input",
-                  "member_name_taken"
+                  "member_name_taken",
+                  "meal_not_found",
+                  "member_not_found"
                 ]
               },
               "message": {
@@ -2251,6 +2704,54 @@
         "required": [
           "error",
           "member"
+        ],
+        "additionalProperties": false
+      },
+      "SetReaction": {
+        "type": "object",
+        "description": "The request to set a reaction.",
+        "properties": {
+          "value": {
+            "type": "string",
+            "enum": [
+              "like",
+              "dislike"
+            ],
+            "description": "The reaction to store. Case-sensitive. There is no value for no reaction: clear it with DELETE."
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "Reaction": {
+        "type": "object",
+        "description": "One household member's reaction to one meal occurrence.",
+        "properties": {
+          "mealId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "The meal's ID."
+          },
+          "memberId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "The household member's ID."
+          },
+          "value": {
+            "type": "string",
+            "enum": [
+              "like",
+              "dislike"
+            ],
+            "description": "The stored reaction."
+          }
+        },
+        "required": [
+          "mealId",
+          "memberId",
+          "value"
         ],
         "additionalProperties": false
       }

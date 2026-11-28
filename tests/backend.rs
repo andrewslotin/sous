@@ -924,19 +924,19 @@ async fn week_and_planned_weeks_come_from_one_snapshot() {
             .await
             .unwrap();
     };
-    let (document, calendar) = queries::load_week_page_with_pause(&pool, 2026, 44, pause)
+    let page = queries::load_week_page_with_pause(&pool, 2026, 44, pause)
         .await
         .unwrap();
-    assert!(document.is_some());
+    assert!(page.document.is_some());
     assert_eq!(
-        serde_json::to_value(&calendar.planned_weeks).unwrap(),
+        serde_json::to_value(&page.calendar.planned_weeks).unwrap(),
         json!([planned(2026, 44)])
     );
 
-    let (document, calendar) = queries::load_week_page(&pool, 2026, 44).await.unwrap();
-    assert!(document.is_some());
+    let page = queries::load_week_page(&pool, 2026, 44).await.unwrap();
+    assert!(page.document.is_some());
     assert_eq!(
-        serde_json::to_value(&calendar.planned_weeks).unwrap(),
+        serde_json::to_value(&page.calendar.planned_weeks).unwrap(),
         json!([planned(2026, 44), planned(2026, 46)])
     );
 }
@@ -965,22 +965,22 @@ async fn marked_days_come_from_the_same_snapshot_as_the_document() {
         .await
         .unwrap();
     };
-    let (document, calendar) = queries::load_week_page_with_pause(&pool, 2026, 44, pause)
+    let page = queries::load_week_page_with_pause(&pool, 2026, 44, pause)
         .await
         .unwrap();
-    let document = serde_json::to_value(document.unwrap()).unwrap();
+    let document = serde_json::to_value(page.document.unwrap()).unwrap();
     assert_eq!(document["days"][1]["shoppingListIds"], json!([]));
     assert_eq!(document["prepSessions"][0]["weekday"], 1);
     assert_eq!(
-        serde_json::to_value(&calendar.marked_days).unwrap(),
+        serde_json::to_value(&page.calendar.marked_days).unwrap(),
         fixture_marks(true)
     );
 
-    let (document, calendar) = queries::load_week_page(&pool, 2026, 44).await.unwrap();
-    let document = serde_json::to_value(document.unwrap()).unwrap();
+    let page = queries::load_week_page(&pool, 2026, 44).await.unwrap();
+    let document = serde_json::to_value(page.document.unwrap()).unwrap();
     assert_eq!(document["days"][1]["shoppingListIds"], json!([L1]));
     assert_eq!(
-        serde_json::to_value(&calendar.marked_days).unwrap(),
+        serde_json::to_value(&page.calendar.marked_days).unwrap(),
         json!([
             mark("2026-10-26", true, false),
             mark("2026-10-27", true, false),
@@ -3941,7 +3941,7 @@ async fn openapi_matches_api() {
     let spec: Value = serde_json::from_str(OPENAPI).unwrap();
     assert_eq!(spec["openapi"], "3.1.0");
     let paths = spec["paths"].as_object().unwrap();
-    assert_eq!(paths.len(), 5);
+    assert_eq!(paths.len(), 6);
     assert!(paths.keys().all(|p| !p.contains("/weeks")));
     assert!(!OPENAPI.contains("/api/weeks"));
     let responses = &spec["paths"]["/api/{year}/{week}"]["get"]["responses"];

@@ -52,8 +52,14 @@ fn member_from(row: &sqlx::sqlite::SqliteRow) -> Result<Member, sqlx::Error> {
 
 /// Ordered by `name_key`, then `id`. One statement.
 pub async fn list_members(pool: &SqlitePool) -> Result<Vec<Member>, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    list_members_in(&mut conn).await
+}
+
+/// [`list_members`] on a caller-provided connection or transaction.
+pub async fn list_members_in(conn: &mut SqliteConnection) -> Result<Vec<Member>, sqlx::Error> {
     sqlx::query("SELECT id, display_name FROM household_members ORDER BY name_key, id")
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await?
         .iter()
         .map(member_from)

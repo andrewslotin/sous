@@ -2039,7 +2039,6 @@ fn app_sources_have_no_tabs_or_day_bar() {
     for banned in [
         "tab-button",
         "day-button",
-        "aria-pressed",
         "Daily Plan",
         "Prep Sessions",
         "No prep sessions planned",
@@ -7824,6 +7823,551 @@ fn visual_capture_022() {
         for t in [LIGHT, DARK] {
             h.use_theme(&t);
             h.capture(width, &format!("member-selected-{}", t.scheme));
+        }
+    }
+}
+
+// ---- Feature 23: meal reactions ----------------------------------------------------------------
+
+const BREAKFAST: &str = "00000003-0000-4000-8000-000000000011";
+const LUNCH: &str = "00000003-0000-4000-8000-00000000000e";
+
+fn reaction_row(meal: &str, member: &str, value: &str) -> String {
+    format!(
+        "INSERT INTO meal_reactions (meal_id, member_id, value) VALUES ('{meal}', '{member}', '{value}');\n"
+    )
+}
+
+/// Holds reaction PUTs until `window.__release()` is called, while `window.__hold` is true.
+const HOLD_REACTION: &str = "(() => { const f = window.fetch; window.__hold = false; \
+    window.fetch = function (u, o) { \
+      if (window.__hold && o && o.method === 'PUT' && String(u).includes('/reactions/')) { \
+        return new Promise((resolve) => { window.__release = () => resolve(f.call(window, u, o)); }); } \
+      return f.apply(this, arguments); }; })();";
+
+/// Answers reaction writes with a 503 while `window.__fail` is true.
+const FAIL_REACTION: &str = "(() => { const f = window.fetch; window.__fail = false; \
+    window.fetch = function (u, o) { \
+      if (window.__fail && o && o.method && String(u).includes('/reactions/')) { \
+        return Promise.resolve(new Response('{}', { status: 503 })); } \
+      return f.apply(this, arguments); }; })();";
+
+impl Harness {
+    /// Open the `index`th meal of the day and wait for its details.
+    fn expand_meal(&self, index: usize) {
+        self.js(&format!(
+            "document.querySelectorAll('.meal-toggle')[{index}].click()"
+        ));
+        self.wait_for(&format!(
+            "document.querySelectorAll('.meal-toggle')[{index}].getAttribute('aria-expanded') === 'true'"
+        ));
+    }
+
+    /// Remember `id` as the chosen member, then reload the page and wait for the selector.
+    fn reload_as(&self, id: Option<&str>, path: &str) {
+        match id {
+            Some(id) => self.js(&format!("localStorage.setItem('sous-member', '{id}')")),
+            None => self.js("localStorage.removeItem('sous-member')"),
+        };
+        self.goto_page(path);
+        self.member_ready();
+    }
+
+    /// The `aria-pressed` values of the `index`th meal's two buttons.
+    fn pressed(&self, index: usize) -> Vec<String> {
+        serde_json::from_value(self.js(&format!(
+            "[...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-button')] \
+             .map(b => b.getAttribute('aria-pressed'))"
+        )))
+        .unwrap()
+    }
+
+    fn wait_pressed(&self, index: usize, like: bool, dislike: bool) {
+        self.wait_for(&format!(
+            "(() => {{ const b = [...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-button')] \
+               .map(x => x.getAttribute('aria-pressed') === 'true' && !x.disabled); \
+               return b.length === 2 && b[0] === {like} && b[1] === {dislike}; }})()"
+        ));
+    }
+
+    /// The recorded groups of the `index`th meal, as displayed.
+    fn groups(&self, index: usize) -> Vec<String> {
+        serde_json::from_value(self.js(&format!(
+            "[...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-group')] \
+             .map(e => e.textContent)"
+        )))
+        .unwrap()
+    }
+
+    /// Use the footer to choose the member called `name` (opening the choices first when needed).
+    fn footer_choose(&self, name: &str) {
+        if self.count(".member-change") > 0 {
+            self.click(".member-change");
+        }
+        self.wait_for("document.querySelector('.member-choice') !== null");
+        self.js(&format!(
+            "[...document.querySelectorAll('.member-choice')].find(b => b.textContent === {}).click()",
+            serde_json::to_string(name).unwrap()
+        ));
+        self.wait_using(name);
+    }
+
+    fn disabled_buttons(&self, index: usize) -> Vec<bool> {
+        serde_json::from_value(self.js(&format!(
+            "[...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-button')] \
+             .map(b => b.disabled)"
+        )))
+        .unwrap()
+    }
+
+    fn reaction_status(&self) -> String {
+        self.text(".reaction-status")
+    }
+
+    /// A day page with Ana, Ben and the breakfast expanded.
+    fn reactions_page(sql: &str, member: Option<&str>) -> Harness {
+        let h = Opts::new()
+            .mcp()
+            .sql(&(members_sql() + sql))
+            .path("/2026-10-26")
+            .launch();
+        h.reload_as(member, "/2026-10-26");
+        h.expand_meal(0);
+        h
+    }
+}
+
+/// One member's reaction is independent of another's, and survives a reload.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reactions_are_per_member_and_persist() {
+    let h = Opts::new()
+        .mcp()
+        .sql(&members_sql())
+        .path("/2026-10-26")
+        .launch();
+    h.member_ready();
+    h.expand_meal(0);
+    h.footer_choose("Ana");
+    h.wait_for("document.querySelector('.reaction-like') !== null");
+    h.click(".reaction-like");
+    h.wait_pressed(0, true, false);
+    assert_eq!(h.groups(0), ["Liked by Ana"]);
+
+    // Switching in the footer shows Ben's own, unpressed controls; Ana's reaction stays listed.
+    h.footer_choose("Ben");
+    h.wait_for("document.querySelector('.reaction-member').textContent === 'Ben'");
+    assert_eq!(h.pressed(0), ["false", "false"]);
+    assert_eq!(h.groups(0), ["Liked by Ana"]);
+    h.click(".reaction-dislike");
+    h.wait_pressed(0, false, true);
+    assert_eq!(h.groups(0), ["Liked by Ana", "Disliked by Ben"]);
+
+    h.goto_page("/2026-10-26");
+    h.member_ready();
+    h.expand_meal(0);
+    assert_eq!(h.groups(0), ["Liked by Ana", "Disliked by Ben"]);
+    assert_eq!(h.pressed(0), ["false", "true"]);
+    h.footer_choose("Ana");
+    h.wait_for("document.querySelector('.reaction-member').textContent === 'Ana'");
+    assert_eq!(h.pressed(0), ["true", "false"]);
+}
+
+/// Names in a group follow the member order, whatever the order the rows were stored in.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_groups_list_names_in_member_order() {
+    let sql = reaction_row(BREAKFAST, BEN, "like") + &reaction_row(BREAKFAST, ANA, "like");
+    let h = Harness::reactions_page(&sql, Some(ANA));
+    assert_eq!(h.groups(0), ["Liked by Ana, Ben"]);
+    assert_eq!(h.count(".reaction-disliked"), 0);
+    assert_eq!(h.count(".reaction-groups"), 1);
+    // No counts or totals anywhere in the block.
+    assert_eq!(
+        h.js("/\\d/.test(document.querySelector('.reactions').textContent)"),
+        false
+    );
+}
+
+/// With nobody selected the groups stay, the controls are replaced by the prompt, and choosing or
+/// introducing a member brings the controls without a navigation.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_leads_to_the_member_selector() {
+    let h = Harness::reactions_page(&reaction_row(BREAKFAST, BEN, "like"), None);
+    assert_eq!(h.groups(0), ["Liked by Ben"]);
+    assert_eq!(
+        h.texts(".reaction-prompt"),
+        ["Choose who you are to react."]
+    );
+    assert_eq!(h.count(".reaction-controls, .reaction-button"), 0);
+    h.js("window.__marker = 'alive'");
+
+    h.click(".reaction-prompt");
+    h.wait_for("document.activeElement.classList.contains('member-choice')");
+    assert_eq!(h.text(".member-choice:focus"), "Ana");
+    h.press("Enter");
+    h.wait_for("document.querySelector('.reaction-controls') !== null");
+    assert_eq!(h.count(".reaction-prompt"), 0);
+    assert_eq!(
+        h.js("document.querySelector('.reaction-controls').getAttribute('aria-label')"),
+        "Reaction for Ana"
+    );
+    assert_eq!(h.groups(0), ["Liked by Ben"]);
+
+    // Introducing a new member shows that member's controls.
+    h.click(".member-change");
+    h.wait_for("document.querySelector('.member-introduce') !== null");
+    h.type_member_name("Cleo");
+    h.press("Enter");
+    h.wait_using("Cleo");
+    h.wait_for("document.querySelector('.reaction-member').textContent === 'Cleo'");
+    assert_eq!(h.pressed(0), ["false", "false"]);
+    assert_eq!(h.js("window.__marker"), "alive");
+    assert_eq!(h.pathname(), "/2026-10-26");
+}
+
+/// Holds the member-list GET until `window.__release()` is called.
+const HOLD_LIST: &str = "(() => { const f = window.fetch; \
+    window.fetch = function (u, o) { \
+      if (u === '/api/members' && !(o && o.method)) { \
+        return new Promise((resolve) => { window.__release = () => resolve(f.call(window, u, o)); }); } \
+      return f.apply(this, arguments); }; })();";
+
+/// A day page with nobody selected, the breakfast open and the member list still pending.
+fn pending_list_page() -> Harness {
+    let h = Opts::new()
+        .mcp()
+        .sql(&members_sql())
+        .path("/2026-10-26")
+        .launch();
+    h.js("localStorage.removeItem('sous-member')");
+    h.add_init_script(HOLD_LIST);
+    h.goto_page("/2026-10-26");
+    h.wait_for("window.__release !== undefined");
+    h.expand_meal(0);
+    h.wait_for("document.querySelector('.reaction-prompt') !== null");
+    h
+}
+
+/// The prompt activated before the member list arrives moves focus to the first choice once it renders.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_focuses_the_selector_once_the_list_arrives() {
+    let h = pending_list_page();
+    h.click(".reaction-prompt");
+    assert_eq!(h.count(".member-choice"), 0);
+    h.js("window.__release()");
+    h.wait_for("document.activeElement.classList.contains('member-choice')");
+    assert_eq!(h.text(".member-choice:focus"), "Ana");
+}
+
+/// A pending prompt request is dropped when the user has moved focus elsewhere.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_request_is_dropped_when_focus_moved() {
+    let h = pending_list_page();
+    h.click(".reaction-prompt");
+    h.js("document.querySelector('.meal-toggle').focus()");
+    h.js("window.__release()");
+    h.wait_for("document.querySelector('.member-choice') !== null");
+    assert_eq!(
+        h.js("document.activeElement.classList.contains('meal-toggle')"),
+        true
+    );
+}
+
+/// Set, change and clear with the pointer; the groups and buttons follow the server's answers.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reactions_set_change_and_clear_with_the_pointer() {
+    let h = Harness::reactions_page("", Some(ANA));
+    assert_eq!(h.pressed(0), ["false", "false"]);
+    assert_eq!(h.count(".reaction-groups"), 0);
+    h.click(".reaction-like");
+    h.wait_pressed(0, true, false);
+    assert_eq!(h.groups(0), ["Liked by Ana"]);
+    h.click(".reaction-dislike");
+    h.wait_pressed(0, false, true);
+    assert_eq!(h.groups(0), ["Disliked by Ana"]);
+
+    // Reload: the stored state is shown.
+    h.goto_page("/2026-10-26");
+    h.expand_meal(0);
+    assert_eq!(h.pressed(0), ["false", "true"]);
+    assert_eq!(h.groups(0), ["Disliked by Ana"]);
+
+    // The pressed choice again clears it.
+    h.click(".reaction-dislike");
+    h.wait_pressed(0, false, false);
+    assert_eq!(h.count(".reaction-groups"), 0);
+    h.goto_page("/2026-10-26");
+    h.expand_meal(0);
+    assert_eq!(h.pressed(0), ["false", "false"]);
+    assert_eq!(h.count(".reaction-group"), 0);
+}
+
+/// The same by keyboard: Tab reaches Like then Dislike, Enter and Space act, focus stays on the button.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reactions_set_change_and_clear_with_the_keyboard() {
+    let h = Harness::reactions_page("", Some(ANA));
+    h.tab_to(".reaction-like");
+    h.press("Enter");
+    h.wait_pressed(0, true, false);
+    h.wait_for("document.activeElement.classList.contains('reaction-like')");
+    h.press("Tab");
+    assert!(h.active_class().contains("reaction-dislike"));
+    h.press(" ");
+    h.wait_pressed(0, false, true);
+    h.wait_for("document.activeElement.classList.contains('reaction-dislike')");
+    h.press("Enter");
+    h.wait_pressed(0, false, false);
+    assert_eq!(h.count(".reaction-group"), 0);
+}
+
+/// While a write is pending that member's two buttons for that meal are disabled, and nothing else is.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_buttons_are_disabled_while_a_write_is_pending() {
+    let h = Opts::new()
+        .mcp()
+        .sql(&(members_sql() + &reaction_row(LUNCH, BEN, "dislike")))
+        .path("/2026-10-26")
+        .launch();
+    h.js(&format!("localStorage.setItem('sous-member', '{ANA}')"));
+    h.add_init_script(HOLD_REACTION);
+    h.goto_page("/2026-10-26");
+    h.member_ready();
+    h.expand_meal(0);
+    h.expand_meal(1);
+    assert_eq!(h.count(".reaction-button"), 4);
+    // A reaction on the lunch is on the lunch only.
+    assert_eq!(h.groups(1), ["Disliked by Ben"]);
+    assert!(h.groups(0).is_empty());
+    h.js("window.__hold = true");
+    h.tab.find_elements(".reaction-like").unwrap()[0]
+        .click()
+        .unwrap();
+    h.wait_for("document.querySelector('.reaction-button').disabled");
+    assert_eq!(h.disabled_buttons(0), [true, true]);
+    assert_eq!(h.disabled_buttons(1), [false, false]);
+    // Not optimistic: nothing is pressed yet.
+    assert_eq!(h.pressed(0), ["false", "false"]);
+    assert!(h.groups(0).is_empty());
+
+    // Another member chosen meanwhile has their own enabled buttons for the same meal.
+    h.footer_choose("Ben");
+    h.wait_for("document.querySelector('.reaction-member').textContent === 'Ben'");
+    assert_eq!(h.disabled_buttons(0), [false, false]);
+
+    h.js("(window.__hold = false, window.__release())");
+    h.wait_for("document.querySelectorAll('.meal')[0].querySelector('.reaction-group') !== null");
+    // The answer applies to Ana, the pair it was sent for; Ben's controls are untouched.
+    assert_eq!(h.groups(0), ["Liked by Ana"]);
+    assert_eq!(h.pressed(0), ["false", "false"]);
+    assert_eq!(h.disabled_buttons(0), [false, false]);
+    h.footer_choose("Ana");
+    h.wait_pressed(0, true, false);
+}
+
+/// A failed write keeps the last confirmed state and says so; a later success clears the notice.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn a_failed_reaction_write_keeps_the_confirmed_state() {
+    let h = Opts::new()
+        .mcp()
+        .sql(&members_sql())
+        .path("/2026-10-26")
+        .launch();
+    h.js(&format!("localStorage.setItem('sous-member', '{ANA}')"));
+    h.add_init_script(FAIL_REACTION);
+    h.goto_page("/2026-10-26");
+    h.member_ready();
+    h.expand_meal(0);
+    assert_eq!(h.reaction_status(), "");
+    assert_eq!(
+        h.js("document.querySelector('.reaction-status').getAttribute('role')"),
+        "status"
+    );
+    h.click(".reaction-like");
+    h.wait_pressed(0, true, false);
+
+    h.js("window.__fail = true");
+    h.click(".reaction-dislike");
+    h.wait_for("document.querySelector('.reaction-status').textContent !== ''");
+    assert_eq!(h.reaction_status(), "Couldn't save. Try again.");
+    assert_eq!(h.count(".reaction-status p.notice"), 1);
+    h.wait_pressed(0, true, false);
+    assert_eq!(h.groups(0), ["Liked by Ana"]);
+
+    h.js("window.__fail = false");
+    h.click(".reaction-dislike");
+    h.wait_pressed(0, false, true);
+    assert_eq!(h.reaction_status(), "");
+    assert_eq!(h.groups(0), ["Disliked by Ana"]);
+}
+
+/// A household without members shows no reaction block at all.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn no_members_means_no_reaction_block() {
+    let h = Opts::new().mcp().path("/2026-10-26").launch();
+    h.member_ready();
+    h.expand_meal(0);
+    h.expand_meal(1);
+    assert_eq!(h.count(".meal-details"), 2);
+    assert_eq!(h.count(".reactions, [class*=reaction]"), 0);
+    assert_eq!(
+        h.js("document.body.textContent.includes('to react') || document.body.textContent.includes('Liked by')"),
+        false
+    );
+}
+
+/// Names and pressed state are exposed to assistive technology.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_controls_have_accessible_names_and_state() {
+    let h = Harness::reactions_page(&reaction_row(BREAKFAST, ANA, "dislike"), Some(ANA));
+    assert_eq!(
+        h.js(
+            "(() => { const g = document.querySelector('.reaction-controls'); \
+              return [g.getAttribute('role'), g.getAttribute('aria-label')]; })()"
+        ),
+        serde_json::json!(["group", "Reaction for Ana"])
+    );
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.reaction-button')].map(b => [b.tagName, b.type, b.getAttribute('aria-label'), b.textContent, b.getAttribute('aria-pressed')])"),
+        serde_json::json!([
+            ["BUTTON", "button", "Like for Ana", "Like", "false"],
+            ["BUTTON", "button", "Dislike for Ana", "Dislike", "true"]
+        ])
+    );
+    assert_eq!(h.text(".reaction-member"), "Ana");
+    // Source order is Like, then Dislike.
+    assert_eq!(
+        h.js("document.querySelector('.reaction-like').compareDocumentPosition(document.querySelector('.reaction-dislike')) & Node.DOCUMENT_POSITION_FOLLOWING"),
+        4
+    );
+}
+
+/// Touch targets are at least 40px, and the block wraps inside the column at 320px with an 80-character name.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reactions_fit_320px_with_touch_targets() {
+    let sql = reaction_row(BREAKFAST, LONG_ID, "like") + &reaction_row(BREAKFAST, ANA, "dislike");
+    let h = Opts::new()
+        .mcp()
+        .width(320)
+        .sql(&(members_with_long_sql() + &sql))
+        .path("/2026-10-26")
+        .launch();
+    let check = |what: &str| {
+        for t in [LIGHT, DARK] {
+            h.use_theme(&t);
+            assert_eq!(
+                h.js("document.documentElement.scrollWidth <= window.innerWidth"),
+                true,
+                "{what} {}",
+                t.scheme
+            );
+            assert_eq!(
+                h.js("(() => { const m = document.querySelector('.meal-details').getBoundingClientRect(); \
+                      return [...document.querySelectorAll('.reactions *')].every(e => { \
+                        const r = e.getBoundingClientRect(); return r.left >= m.left - 0.5 && r.right <= m.right + 0.5; }); })()"),
+                true,
+                "{what} {}",
+                t.scheme
+            );
+            assert_eq!(
+                h.js("[...document.querySelectorAll('.reaction-button')].every(b => { \
+                        const r = b.getBoundingClientRect(); return r.height >= 40 && r.width >= 40; }) \
+                      && [...document.querySelectorAll('.reaction-prompt')].every(b => b.getBoundingClientRect().height >= 40)"),
+                true,
+                "{what} {}",
+                t.scheme
+            );
+        }
+    };
+    h.reload_as(None, "/2026-10-26");
+    h.expand_meal(0);
+    assert_eq!(h.count(".reaction-prompt"), 1);
+    check("prompt");
+    h.reload_as(Some(LONG_ID), "/2026-10-26");
+    h.expand_meal(0);
+    assert_eq!(h.count(".reaction-button"), 2);
+    assert_eq!(h.count(".reaction-group"), 2);
+    check("long name selected");
+}
+
+/// The collapsed row is the same with and without members and reactions, and holds no reaction block.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn the_collapsed_meal_row_is_unchanged_by_reactions() {
+    let toggles = "[...document.querySelectorAll('.meal-toggle')].map(b => [b.outerHTML, b.getBoundingClientRect().height])";
+    let bare = Opts::new().mcp().path("/2026-10-26").launch();
+    bare.member_ready();
+    let without = bare.js(toggles);
+    assert_eq!(without.as_array().unwrap().len(), 4);
+
+    let sql = reaction_row(BREAKFAST, ANA, "like") + &reaction_row(BREAKFAST, BEN, "dislike");
+    let h = Opts::new()
+        .mcp()
+        .sql(&(members_sql() + &sql))
+        .path("/2026-10-26")
+        .launch();
+    h.reload_as(Some(ANA), "/2026-10-26");
+    assert_eq!(h.js(toggles), without);
+    assert_eq!(h.count(".reactions"), 0);
+    h.expand_meal(0);
+    assert_eq!(h.count(".reactions"), 1);
+    // Collapsing removes it and loses nothing: reopening shows the same state.
+    h.js("document.querySelectorAll('.meal-toggle')[0].click()");
+    h.wait_for("document.querySelector('.reactions') === null");
+    h.js("document.querySelectorAll('.meal-toggle')[0].click()");
+    h.wait_for("document.querySelector('.reactions') !== null");
+    assert_eq!(h.groups(0), ["Liked by Ana", "Disliked by Ben"]);
+}
+
+/// Screenshots: the open breakfast with both groups and Ana selected (375 and 1280 px), then the prompt and
+/// the failure notice at 375 px, in light and dark.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn visual_capture_023() {
+    for width in [375, 1280] {
+        let sql = reaction_row(BREAKFAST, ANA, "like")
+            + &reaction_row(BREAKFAST, LONG_ID, "like")
+            + &reaction_row(BREAKFAST, BEN, "dislike");
+        let h = Opts::new()
+            .mcp()
+            .width(width)
+            .sql(&(members_with_long_sql() + &sql))
+            .path("/2026-10-26")
+            .launch();
+        h.add_init_script(FAIL_REACTION);
+        h.reload_as(Some(ANA), "/2026-10-26");
+        h.expand_meal(0);
+        assert_eq!(h.groups(0).len(), 2);
+        for t in [LIGHT, DARK] {
+            h.use_theme(&t);
+            h.capture(width, &format!("reactions-selected-{}", t.scheme));
+        }
+        if width != 375 {
+            continue;
+        }
+        h.js("window.__fail = true");
+        h.click(".reaction-like");
+        h.wait_for("document.querySelector('.reaction-status').textContent !== ''");
+        for t in [LIGHT, DARK] {
+            h.use_theme(&t);
+            h.capture(width, &format!("reactions-failed-{}", t.scheme));
+        }
+        h.reload_as(None, "/2026-10-26");
+        h.expand_meal(0);
+        assert_eq!(h.count(".reaction-prompt"), 1);
+        for t in [LIGHT, DARK] {
+            h.use_theme(&t);
+            h.capture(width, &format!("reactions-prompt-{}", t.scheme));
         }
     }
 }

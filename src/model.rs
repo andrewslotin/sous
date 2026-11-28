@@ -191,6 +191,11 @@ pub enum Page {
         marked_days: Vec<MarkedDay>,
         displayed_date: String,
         document: WeekDocument,
+        /// Every household member, in `name_key`, `id` order (empty when none).
+        members: Vec<Member>,
+        /// Every stored reaction for a meal of this week, ordered by weekday, meal position, member
+        /// name_key, member id.
+        reactions: Vec<Reaction>,
     },
     /// A valid week with no stored plan.
     Missing {
@@ -382,6 +387,42 @@ pub struct Member {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MemberList {
     pub members: Vec<Member>,
+}
+
+/// A stored reaction value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReactionValue {
+    Like,
+    Dislike,
+}
+
+impl ReactionValue {
+    /// The stored text: `like` or `dislike`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReactionValue::Like => "like",
+            ReactionValue::Dislike => "dislike",
+        }
+    }
+
+    /// Case-sensitive inverse of [`ReactionValue::as_str`].
+    pub fn parse(s: &str) -> Option<ReactionValue> {
+        match s {
+            "like" => Some(ReactionValue::Like),
+            "dislike" => Some(ReactionValue::Dislike),
+            _ => None,
+        }
+    }
+}
+
+/// One member's reaction to one meal: `{ "mealId", "memberId", "value" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reaction {
+    pub meal_id: String,
+    pub member_id: String,
+    pub value: ReactionValue,
 }
 
 /// One stored week in `list_weeks`.

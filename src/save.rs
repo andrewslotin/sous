@@ -210,11 +210,29 @@ async fn replace_week(
         }
     }
 
+    // Reactions on meals that the replacement keeps, by meal id: the old day rows cascade them away.
+    let mut kept_reactions: Vec<(String, String, String)> = Vec::new();
     match &current {
         Some(document) => {
             if document.week.id != input.week.id {
                 return invalid("week.id must equal the id of the stored week".into());
             }
+            let kept: HashSet<&str> = input
+                .days
+                .iter()
+                .flat_map(|day| day.meals.iter().map(|meal| meal.id.as_str()))
+                .collect();
+            kept_reactions = sqlx::query_as::<_, (String, String, String)>(
+                "SELECT r.meal_id, r.member_id, r.value FROM meal_reactions r \
+                 JOIN meals m ON m.id = r.meal_id JOIN days d ON d.id = m.day_id \
+                 WHERE d.week_id = ?",
+            )
+            .bind(&input.week.id)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .filter(|(meal_id, _, _)| kept.contains(meal_id.as_str()))
+            .collect();
             sqlx::query("UPDATE weeks SET subtitle = ?, prep_intro = ? WHERE id = ?")
                 .bind(&input.week.subtitle)
                 .bind(&input.week.prep_intro)
@@ -272,6 +290,14 @@ async fn replace_week(
     pause.await;
 
     insert_content(&mut *conn, input).await?;
+    for (meal_id, member_id, value) in &kept_reactions {
+        sqlx::query("INSERT INTO meal_reactions (meal_id, member_id, value) VALUES (?, ?, ?)")
+            .bind(meal_id)
+            .bind(member_id)
+            .bind(value)
+            .execute(&mut *conn)
+            .await?;
+    }
 
     let document = load_week_in(&mut *conn, iso_year, iso_week)
         .await?

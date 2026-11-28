@@ -237,11 +237,36 @@ function saveMember(id) {
   }
 }
 
+// Shared by the footer selector and the day page's reactions: the chosen id and the last loaded list (null until loaded).
+const memberStore = { state: { members: null, selectedId: storedMember() }, listeners: new Set() };
+
+function setMemberState(patch) {
+  memberStore.state = { ...memberStore.state, ...patch };
+  memberStore.listeners.forEach((listener) => listener());
+}
+
+function subscribeMembers(listener) {
+  memberStore.listeners.add(listener);
+  return () => memberStore.listeners.delete(listener);
+}
+
+function memberSnapshot() {
+  return memberStore.state;
+}
+
+function useMemberState() {
+  return React.useSyncExternalStore(subscribeMembers, memberSnapshot);
+}
+
+// The list with `member` added, unless it is already there.
+function withMember(list, member) {
+  return list.some((m) => m.id === member.id) ? list : [...list, member];
+}
+
 // Who is using Sous on this device: choose a household member or introduce yourself.
-// The choice is a local convenience (only the id is stored); it is never sent with other requests.
+// The choice is a local convenience (only the id is stored); it is sent only as the member id of a reaction write.
 function MemberSelector() {
-  const [members, setMembers] = useState(null);
-  const [selectedId, setSelectedId] = useState(storedMember);
+  const { members, selectedId } = useMemberState();
   const [changing, setChanging] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
@@ -258,8 +283,26 @@ function MemberSelector() {
   useEffect(() => {
     if (focusNext.current === null) return;
     const target = root.current.querySelector(focusNext.current);
+    // A target still disabled (a request is finishing) is tried again on the next render.
+    if (target && target.disabled) return;
     focusNext.current = null;
     if (target) target.focus();
+  });
+
+  // A reaction prompt activated before the list arrived: focus the selector once it has a target,
+  // unless the user has since moved focus elsewhere.
+  useEffect(() => {
+    const prompt = memberStore.focusPending;
+    if (!prompt) return;
+    const target =
+      root.current.querySelector(".member-choice") ||
+      root.current.querySelector(".member-introduce") ||
+      root.current.querySelector(".member-retry");
+    if (!target) return;
+    memberStore.focusPending = null;
+    if (prompt.isConnected && (document.activeElement === prompt || document.activeElement === document.body)) {
+      target.focus();
+    }
   });
 
   const load = () => {
@@ -268,13 +311,14 @@ function MemberSelector() {
       .then((body) => {
         if (!alive.current) return;
         if (!body || !Array.isArray(body.members)) throw new Error("shape");
-        setMembers(body.members);
-        setStatus(null);
+        const patch = { members: body.members };
         if (selectedRef.current !== null && !body.members.some((m) => m.id === selectedRef.current)) {
           selectedRef.current = null;
           saveMember(null);
-          setSelectedId(null);
+          patch.selectedId = null;
         }
+        setMemberState(patch);
+        setStatus(null);
       })
       .catch(() => {
         if (alive.current) setStatus({ kind: "load" });
@@ -292,7 +336,7 @@ function MemberSelector() {
   const select = (member) => {
     selectedRef.current = member.id;
     saveMember(member.id);
-    setSelectedId(member.id);
+    setMemberState({ selectedId: member.id });
     setChanging(false);
     setFormOpen(false);
     setName("");
@@ -345,11 +389,11 @@ function MemberSelector() {
         if (!alive.current) return;
         if (code === 201 && body && typeof body.id === "string" && typeof body.displayName === "string") {
           const member = { id: body.id, displayName: body.displayName };
-          setMembers((list) => (list.some((m) => m.id === member.id) ? list : [...list, member]));
+          setMemberState({ members: withMember(memberStore.state.members, member) });
           select(member);
         } else if (code === 409 && body && body.member && typeof body.member.id === "string") {
           const member = { id: body.member.id, displayName: body.member.displayName };
-          setMembers((list) => (list.some((m) => m.id === member.id) ? list : [...list, member]));
+          setMemberState({ members: withMember(memberStore.state.members, member) });
           setStatus({ kind: "taken", member });
         } else {
           setStatus({ kind: "failed" });
@@ -585,8 +629,141 @@ function DaySummary({ meals }) {
   );
 }
 
-function MealCard({ meal }) {
+// Moves focus to the footer's member selector: its first choice, else Introduce yourself, else Try again.
+// With none of them on the page yet, the selector is scrolled into view and the request waits for one.
+function focusMemberSelector(event) {
+  const section = document.querySelector("section.member");
+  if (section === null) return;
+  const target =
+    section.querySelector(".member-choice") ||
+    section.querySelector(".member-introduce") ||
+    section.querySelector(".member-retry");
+  if (target) target.focus();
+  else {
+    memberStore.focusPending = event.currentTarget;
+    section.scrollIntoView();
+  }
+}
+
+const REACTION_VALUES = ["like", "dislike"];
+
+// The recorded reactions of one meal, then the controls of the selected member (or the prompt to choose).
+// `value` is the selected member's confirmed reaction and `busy` is true while one of their writes is in flight.
+function Reactions({ members, selected, rows, value: current, busy, failed, onChoose }) {
+  const names = (value) =>
+    members
+      .filter((m) => rows.some((r) => r.memberId === m.id && r.value === value))
+      .map((m) => m.displayName)
+      .join(", ");
+  const liked = names("like");
+  const disliked = names("dislike");
+  return (
+    <div className="reactions">
+      {(liked !== "" || disliked !== "") && (
+        <div className="reaction-groups">
+          {liked !== "" && (
+            <p className="reaction-group reaction-liked">
+              <span className="reaction-label">Liked by</span> <span className="reaction-names">{liked}</span>
+            </p>
+          )}
+          {disliked !== "" && (
+            <p className="reaction-group reaction-disliked">
+              <span className="reaction-label">Disliked by</span> <span className="reaction-names">{disliked}</span>
+            </p>
+          )}
+        </div>
+      )}
+      {selected ? (
+        <div className="reaction-controls" role="group" aria-label={`Reaction for ${selected.displayName}`}>
+          <span className="reaction-member">{selected.displayName}</span>
+          <button
+            type="button"
+            className="reaction-button reaction-like"
+            aria-pressed={current === "like"}
+            aria-label={`Like for ${selected.displayName}`}
+            disabled={busy}
+            onClick={(event) => onChoose("like", event)}
+          >
+            Like
+          </button>
+          <button
+            type="button"
+            className="reaction-button reaction-dislike"
+            aria-pressed={current === "dislike"}
+            aria-label={`Dislike for ${selected.displayName}`}
+            disabled={busy}
+            onClick={(event) => onChoose("dislike", event)}
+          >
+            Dislike
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="reaction-prompt" onClick={focusMemberSelector}>
+          Choose who you are to react.
+        </button>
+      )}
+      <div role="status" className="reaction-status">
+        {failed && <p className="notice">Couldn't save. Try again.</p>}
+      </div>
+    </div>
+  );
+}
+
+function MealCard({ meal, members, selectedId, rows, onReaction }) {
   const [expanded, setExpanded] = useState(false);
+  // Always mounted, unlike the details: writes in flight and the failure notice survive a collapse.
+  const [pending, setPending] = useState([]);
+  const [failed, setFailed] = useState(false);
+  const root = useRef(null);
+  const refocus = useRef(null);
+  const selected = members.find((m) => m.id === selectedId) || null;
+  const valueOf = (memberId) => {
+    const row = rows.find((r) => r.memberId === memberId);
+    return row ? row.value : null;
+  };
+
+  // A disabled button drops focus; give it back once its write is over.
+  useEffect(() => {
+    if (refocus.current === null || pending.includes(refocus.current.memberId)) return;
+    const { cls } = refocus.current;
+    refocus.current = null;
+    const target = root.current.querySelector("." + cls);
+    if (target && !target.disabled) target.focus();
+  });
+
+  // Set `value` for the selected member, or clear it when it is already their confirmed reaction.
+  const choose = (value, event) => {
+    const memberId = selected.id;
+    if (pending.includes(memberId)) return;
+    const clearing = valueOf(memberId) === value;
+    if (document.activeElement === event.currentTarget) refocus.current = { memberId, cls: "reaction-" + value };
+    setFailed(false);
+    setPending((list) => [...list, memberId]);
+    const url = `/api/meals/${meal.id}/reactions/${memberId}`;
+    const request = clearing
+      ? fetch(url, { method: "DELETE" })
+      : fetch(url, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ value }),
+        });
+    request
+      .then((res) => {
+        if (clearing) {
+          if (res.status !== 204) throw new Error("status");
+          return null;
+        }
+        if (res.status !== 200) throw new Error("status");
+        return res.json().then((body) => {
+          if (!body || !REACTION_VALUES.includes(body.value)) throw new Error("shape");
+          return body.value;
+        });
+      })
+      .then((stored) => onReaction(meal.id, memberId, stored))
+      .catch(() => setFailed(true))
+      .then(() => setPending((list) => list.filter((id) => id !== memberId)));
+  };
+
   const kind = MEAL_KINDS.includes(meal.type) ? meal.type.toLowerCase() : "snack";
   const detailsId = `meal-${meal.id}`;
   const macros = [
@@ -596,7 +773,7 @@ function MealCard({ meal }) {
     { label: "Fib", value: meal.fiberG, cls: "c-fiber" },
   ];
   return (
-    <div className={`meal meal-${kind}${expanded ? " is-open" : ""}`}>
+    <div className={`meal meal-${kind}${expanded ? " is-open" : ""}`} ref={root}>
       <button
         type="button"
         className="meal-toggle"
@@ -652,6 +829,17 @@ function MealCard({ meal }) {
               </span>
               <span>{meal.tip}</span>
             </div>
+          )}
+          {members.length > 0 && (
+            <Reactions
+              members={members}
+              selected={selected}
+              rows={rows}
+              value={selected ? valueOf(selected.id) : null}
+              busy={selected ? pending.includes(selected.id) : false}
+              failed={failed}
+              onChoose={choose}
+            />
           )}
         </div>
       )}
@@ -836,6 +1024,16 @@ function MealPlan({ page }) {
   const prepSessions = data.prepSessions.filter((s) => s.weekday === day.weekday && s.tasks.length > 0);
   const listsById = new Map(data.shoppingLists.map((l) => [l.id, l]));
   const hasTasks = day.shoppingListIds.length > 0 || prepSessions.length > 0 || day.reminder !== null;
+  // Known members: the footer's list once it has loaded, the page's until then.
+  const memberState = useMemberState();
+  const known = memberState.members ?? page.members;
+  // Confirmed reactions of the week, as `{ mealId, memberId, value }`; a write changes one pair.
+  const [reactions, setReactions] = useState(page.reactions);
+  const setReaction = (mealId, memberId, value) =>
+    setReactions((list) => {
+      const rest = list.filter((r) => !(r.mealId === mealId && r.memberId === memberId));
+      return value === null ? rest : [...rest, { mealId, memberId, value }];
+    });
   const [ticks, setTicks] = useState(() => (data.shoppingLists.length > 0 ? loadTicks(page.today) : {}));
   const toggleTick = (item) => {
     const next = { ...ticks };
@@ -859,7 +1057,14 @@ function MealPlan({ page }) {
           <DaySummary meals={day.meals} />
           <div className="meals">
             {day.meals.map((meal) => (
-              <MealCard key={meal.id} meal={meal} />
+              <MealCard
+                key={meal.id}
+                meal={meal}
+                members={known}
+                selectedId={memberState.selectedId}
+                rows={reactions.filter((r) => r.mealId === meal.id)}
+                onReaction={setReaction}
+              />
             ))}
           </div>
         </>

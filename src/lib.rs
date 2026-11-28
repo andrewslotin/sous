@@ -9,6 +9,8 @@ pub mod model;
 pub mod profile;
 pub mod profile_api;
 pub mod queries;
+pub mod reactions;
+pub mod reactions_api;
 pub mod save;
 
 use axum::extract::rejection::PathRejection;
@@ -28,16 +30,16 @@ use std::sync::Arc;
 pub struct AppState {
     pub pool: SqlitePool,
     pub clock: Clock,
-    /// Present only in `app_with_mcp`; without it `PUT /api/profile/{key}` and `POST /api/members` are
-    /// `service_unavailable`.
+    /// Present only in `app_with_mcp`; without it `PUT /api/profile/{key}`, `POST /api/members` and the
+    /// meal reaction writes are `service_unavailable`.
     pub profile_write: Option<Arc<profile_api::ProfileWrite>>,
 }
 
 /// Build the application router around the read-only pool and the service clock.
 ///
 /// This router has no write configuration: `GET /profile` and `GET /api/profile` work, but a `PUT` to
-/// `/api/profile/{key}` and `POST /api/members` answer 503 `service_unavailable`. It exists for read-only
-/// tests; use [`app_with_mcp`] to serve the profile and member writes.
+/// `/api/profile/{key}`, `POST /api/members` and the meal reaction writes answer 503 `service_unavailable`.
+/// It exists for read-only tests; use [`app_with_mcp`] to serve the profile, member and reaction writes.
 pub fn app(read_pool: SqlitePool, clock: Clock) -> Router {
     build(read_pool, clock, None)
 }
@@ -57,6 +59,7 @@ fn build(
         .route("/{year}/{week}", get(week_handler))
         .merge(profile_api::api_routes())
         .merge(members_api::routes())
+        .merge(reactions_api::routes())
         .merge(api::routes())
         .fallback(fallback)
         .layer(middleware::map_response(no_store))
@@ -69,10 +72,10 @@ fn build(
 }
 
 /// Write pool and request-validation settings for `/mcp`. The same write pool, host list and origin
-/// list also serve `PUT /api/profile/{key}` and `POST /api/members`.
+/// list also serve `PUT /api/profile/{key}`, `POST /api/members` and the meal reaction writes.
 pub struct McpConfig {
     /// Dedicated writable pool; used only by `save_week`, the profile writes (`update_profile_section`
-    /// and `PUT /api/profile/{key}`) and `POST /api/members`.
+    /// and `PUT /api/profile/{key}`), `POST /api/members` and the meal reaction writes.
     pub write_pool: SqlitePool,
     /// Accepted `Host` values; empty means the loopback defaults.
     pub allowed_hosts: Vec<String>,
@@ -81,7 +84,8 @@ pub struct McpConfig {
     pub allowed_origins: Vec<String>,
 }
 
-/// `app(read_pool, clock)` plus the `/mcp` endpoint, `PUT /api/profile/{key}` and `POST /api/members`.
+/// `app(read_pool, clock)` plus the `/mcp` endpoint, `PUT /api/profile/{key}`, `POST /api/members` and
+/// `PUT`/`DELETE /api/meals/{meal_id}/reactions/{member_id}`.
 pub fn app_with_mcp(read_pool: SqlitePool, clock: Clock, mcp: McpConfig) -> Router {
     let write = profile_api::ProfileWrite::new(
         mcp.write_pool.clone(),
@@ -215,12 +219,12 @@ async fn show_week(
     });
     let title = format!("Meal Plan — {iso_year} week {iso_week}");
 
-    let (document, calendar) = match queries::load_week_page(&state.pool, iso_year, iso_week).await
-    {
+    let loaded = match queries::load_week_page(&state.pool, iso_year, iso_week).await {
         Ok(loaded) => loaded,
         Err(error) => return unavailable(&error),
     };
-    if let Some(document) = document {
+    let calendar = loaded.calendar;
+    if let Some(document) = loaded.document {
         return page_response(
             StatusCode::OK,
             &title,
@@ -230,6 +234,8 @@ async fn show_week(
                 marked_days: calendar.marked_days,
                 displayed_date: today_string(displayed),
                 document,
+                members: loaded.members,
+                reactions: loaded.reactions,
             },
         );
     }
