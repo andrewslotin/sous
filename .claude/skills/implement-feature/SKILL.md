@@ -126,18 +126,21 @@ Write the request as ONE line, because a newline submits early. Include:
 Write the request to `codex-review-N.txt` in the scratchpad with the Write tool, and type it from that file. A
 heredoc counts as inline. Never inline it: a Bash
 hook blocks any command whose text contains version-control words. Do all of the following **in the same turn**.
-Type the text, re-read the pane until it shows `[Pasted Content …]`, send Enter as a separate call, then confirm:
+Type the text, re-read the pane until it shows `[Pasted Content …]`, send Enter as a separate call, then confirm.
+Once the paste shows, post a one-line status to the user before sending Enter: the handoff takes six calls, and the
+harness prompted for a status mid-handoff in features 20 and 24.
 
 ```bash
 agtermctl session type "$(cat <scratchpad>/codex-review-N.txt)" --target "$AGTERM_SESSION_ID" --pane right --socket "$AGTERM_SOCKET"
 agtermctl session text --target "$AGTERM_SESSION_ID" --pane right --lines 5 --socket "$AGTERM_SOCKET"   # until the paste shows
 agtermctl session type $'\r' --target "$AGTERM_SESSION_ID" --pane right --socket "$AGTERM_SOCKET"
-agtermctl session text --target "$AGTERM_SESSION_ID" --pane right --lines 20 --socket "$AGTERM_SOCKET"
+agtermctl session text --target "$AGTERM_SESSION_ID" --pane right --lines 30 --socket "$AGTERM_SOCKET" | grep -i working
 ```
 
 The request went through when the input box is empty and Codex shows `Working`. Enter gets lost in three cases: a
 `\r` inside the same `type` call as the text, an Enter sent before the paste registers, and a turn that ends before
-Enter is sent. `Working` can take a few seconds to show: read the pane once more before concluding Enter was lost.
+Enter is sent. `Working` can take a few seconds to show, and it sits above the echoed request, so a short read misses
+it: grep the last 30 lines once more before concluding Enter was lost.
 Then end your turn: Codex's verdict arrives as the next message in this conversation.
 
 ## 6. Iterate until both agree
