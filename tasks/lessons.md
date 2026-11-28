@@ -20,6 +20,8 @@
 - Change files with Edit/Write, never shell heredocs or inline scripts, and that includes `cat >>` appends. Run a
   multi-line script from a scratchpad file: multi-line inline Bash (`python3 -c`, heredocs) can trip the
   commit-message hook. Never run a placeholder or no-op command either: every Bash call needs a purpose.
+- Read `target/visual` screenshots directly with the Read tool; they are legible at full page. Don't write a crop
+  script: a `sips` crop silently returned the uncropped images.
 - Before reading something outside the task (e.g. the next feature's spec), say why in one line.
 - Name artifacts precisely: "agent brief (scratchpad)", not "spec".
 - Check the toolchain against the technical design's architecture before planning. Raise a missing tool once, with a recommendation.

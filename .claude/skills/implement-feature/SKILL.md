@@ -44,7 +44,11 @@ stand on its own:
   `src/model.rs`. Pin any fixture rows (ids, positions, text) that more than one agent's tests rely on. For
   `web/` work, pin the DOM tree, class names and the CSS spacing (margins or gaps) the tests will measure. When a
   control acts on something that loads asynchronously, pin what it does while that is still loading. In feature 23,
-  Codex caught a prompt that couldn't move focus to footer choices that hadn't loaded yet.
+  Codex caught a prompt that couldn't move focus to footer choices that hadn't loaded yet. Pin each state's DOM
+  and each focus move's target selector, and say the focus waits until that target renders: in feature 25 a store
+  update rendered before local state changed, and focus fell to the body. A flex `gap` also spaces empty children,
+  so an always-mounted live region gets a margin while it shows a message, not the parent's gap. Pinning this much
+  let the feature 25 worker finish in one run.
   Reread the brief for self-contradictions before launch.
 - **Tasks:** a numbered list per agent. Quote spec phrases verbatim and take the narrowest reading of an ambiguous
   one. Feature 2's "available-week links" grew into a full week list that the user then had removed.
