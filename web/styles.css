@@ -372,19 +372,37 @@ a.day-step[href]:hover { background: var(--ink); color: var(--surface); }
 }
 .footer-link:hover { color: var(--ink); text-decoration-color: var(--ink); }
 
-/* Member selector: a footer child between the Household link and the theme row. Every text wraps inside the column. */
-.member { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: var(--space-3); text-align: center; }
-.member-label, .member-status { margin: 0; min-width: 0; font-size: 14px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }
+/* Member selector: footer words and links between the Household link and the theme row. Every text wraps inside the column.
+   No gap on the section: an empty live region takes no space. */
+.member { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.member-form:not(:first-child), .member-status.is-shown:not(:first-child) { margin-top: var(--space-3); }
+.member-status, .member-message, .member-greeting {
+  margin: 0; max-width: 100%; min-width: 0; font-size: 14px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere;
+}
 .member-name { color: var(--ink); }
-.member-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-3); max-width: 100%; }
-.member-list { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin: 0; padding: 0; list-style: none; max-width: 100%; }
-.member-list li { min-width: 0; max-width: 100%; }
-.member .button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
-.member-form { width: 100%; max-width: 320px; text-align: left; }
-.member-field-label { display: block; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.member-input { min-height: 0; resize: none; }
-.member-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-3); }
-.member-status button { margin-top: var(--space-2); }
+.member-choose { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); max-width: 100%; min-width: 0; }
+.member-dot { display: none; font-size: 14px; line-height: 20px; color: var(--ink-muted); }
+.member-group, .member-form {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline;
+  column-gap: var(--space-4); row-gap: var(--space-2); max-width: 100%; min-width: 0;
+}
+.member-choice, .member-link {
+  padding: 0; border: 0; background: none; font-family: var(--font-sans); font-size: 14px; line-height: 20px;
+  cursor: pointer; max-width: 100%; min-width: 0; overflow-wrap: anywhere; text-align: center;
+}
+.member-choice { color: var(--ink-muted); }
+.member-choice:hover:not(:disabled) { color: var(--ink); }
+.member-choice[aria-pressed="true"] { color: var(--ink); text-decoration: underline solid var(--ink); text-decoration-thickness: 1.5px; text-underline-offset: 5px; }
+.member-link { color: var(--ink-muted); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.member-link:hover:not(:disabled) { color: var(--ink); text-decoration-color: currentColor; }
+.member-choice:disabled, .member-link:disabled { color: var(--ink-faint); cursor: default; }
+.member-choice[aria-pressed="true"]:disabled { color: var(--ink); }
+.member-input {
+  width: 12em; max-width: 100%; min-width: 0; padding: var(--space-1) 0; border: 0; border-bottom: 1px solid var(--line-strong);
+  border-radius: var(--radius-square); background: none; font-family: var(--font-sans); font-size: 14px; line-height: 20px; color: var(--ink);
+}
+.member-input:focus { outline: none; border-bottom-color: var(--ink); }
+.member-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Read out by assistive technology, not shown. The region is positioned so the absolute child never adds overflow. */
 .member { position: relative; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -406,4 +424,8 @@ a.day-step[href]:hover { background: var(--ink); color: var(--surface); }
 @container footer (min-width: 376px) {
   .footer-row { flex-direction: row; justify-content: center; align-items: baseline; }
   .footer-dot { display: inline; }
+  .member-choose { flex-direction: row; justify-content: center; align-items: baseline; gap: var(--space-4); }
+  .member-group { flex: 0 1 auto; min-width: 0; }
+  .member-introduce { flex: none; }
+  .member-dot { display: inline; flex: none; }
 }

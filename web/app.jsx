@@ -283,10 +283,10 @@ function MemberSelector() {
   useEffect(() => {
     if (focusNext.current === null) return;
     const target = root.current.querySelector(focusNext.current);
-    // A target still disabled (a request is finishing) is tried again on the next render.
-    if (target && target.disabled) return;
+    // A target not yet rendered, or still disabled (a request is finishing), is tried again on the next render.
+    if (!target || target.disabled) return;
     focusNext.current = null;
-    if (target) target.focus();
+    target.focus();
   });
 
   // A reaction prompt activated before the list arrived: focus the selector once it has a target,
@@ -356,7 +356,7 @@ function MemberSelector() {
   const change = () => {
     setChanging(true);
     setStatus(null);
-    focusNext.current = members.length > 0 ? ".member-choice" : ".member-introduce";
+    focusNext.current = members.length > 0 ? '.member-choice[aria-pressed="true"]' : ".member-introduce";
   };
 
   const introduce = () => {
@@ -411,68 +411,82 @@ function MemberSelector() {
   const current = members === null ? null : members.find((m) => m.id === selectedId) || null;
   let message = null;
   if (status !== null) {
-    if (status.kind === "using") message = <p className="visually-hidden">Hi, {status.member.displayName}</p>;
-    else if (status.kind === "failed") message = <p>Couldn't add your name. Try again.</p>;
+    if (status.kind === "using") message = <p className="visually-hidden">Hi, {status.member.displayName}!</p>;
+    else if (status.kind === "failed") message = <p className="member-message">Couldn't add your name. Try again.</p>;
     else if (status.kind === "taken") {
       message = (
-        <>
-          <p>That name is already in use.</p>
-          <button type="button" className="button member-taken" disabled={busy} onClick={() => select(status.member)}>
+        <p className="member-message">
+          That name is already in use.{" "}
+          <button type="button" className="member-link member-taken" disabled={busy} onClick={() => select(status.member)}>
             Choose {status.member.displayName}
           </button>
-        </>
+        </p>
       );
     } else {
       message = (
-        <>
-          <p>Couldn't load household members. Try again.</p>
-          <button type="button" className="button member-retry" disabled={busy} onClick={retry}>
+        <p className="member-message">
+          Couldn't load household members.{" "}
+          <button type="button" className="member-link member-retry" disabled={busy} onClick={retry}>
             Try again
           </button>
-        </>
+        </p>
       );
     }
   }
   let body = null;
   if (members !== null && current !== null && !changing) {
     body = (
-      <div className="member-row">
-        <p className="member-label">
-          Hi, <span className="member-name">{current.displayName}</span>
-        </p>
-        <button type="button" className="button member-change" disabled={busy} onClick={change}>
+      <p className="member-greeting">
+        Hi, <span className="member-name">{current.displayName}</span>!{" "}
+        <button type="button" className="member-link member-change" disabled={busy} onClick={change}>
           Not {current.displayName}?
         </button>
-      </div>
+      </p>
     );
   } else if (members !== null) {
     body = (
       <>
-        <p className="member-label">Choose who you are</p>
-        {members.length > 0 && (
-          <ul className="member-list">
-            {members.map((m) => (
-              <li key={m.id}>
-                <button type="button" className="button member-choice" disabled={busy} onClick={() => select(m)}>
-                  {m.displayName}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {!formOpen && (
-          <button type="button" className="button member-introduce" disabled={busy} onClick={introduce}>
-            Introduce yourself
-          </button>
+        {(members.length > 0 || !formOpen) && (
+          <div className="member-choose">
+            {members.length > 0 && (
+              <div className="member-group" role="group" aria-labelledby="member-label">
+                <span id="member-label" className="choice-label member-label">
+                  You are
+                </span>
+                {members.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="member-choice"
+                    aria-pressed={current !== null && m.id === current.id ? "true" : "false"}
+                    disabled={busy}
+                    onClick={() => select(m)}
+                  >
+                    {m.displayName}
+                  </button>
+                ))}
+              </div>
+            )}
+            {members.length > 0 && !formOpen && (
+              <span className="member-dot" aria-hidden="true">
+                ·
+              </span>
+            )}
+            {!formOpen && (
+              <button type="button" className="member-link member-introduce" disabled={busy} onClick={introduce}>
+                Introduce yourself
+              </button>
+            )}
+          </div>
         )}
         {formOpen && (
           <form className="member-form" noValidate onSubmit={submit}>
-            <label className="member-field-label" htmlFor="member-name">
+            <label className="choice-label member-field-label" htmlFor="member-name">
               Your name
             </label>
             <input
               id="member-name"
-              className="text-field member-input"
+              className="member-input"
               type="text"
               autoComplete="off"
               required
@@ -482,23 +496,22 @@ function MemberSelector() {
                 if (event.key === "Escape" && !inFlight.current) cancel();
               }}
             />
-            <div className="member-actions">
-              <button type="submit" className="button" disabled={busy}>
-                Add and choose
-              </button>
-              <button type="button" className="button member-cancel" disabled={busy} onClick={cancel}>
-                Cancel
-              </button>
-            </div>
+            <button type="submit" className="member-link member-add" disabled={busy}>
+              Add
+            </button>
+            <button type="button" className="member-link member-cancel" disabled={busy} onClick={cancel}>
+              Cancel
+            </button>
           </form>
         )}
       </>
     );
   }
+  const shown = status !== null && status.kind !== "using";
   return (
     <section className="member" aria-label="Household member" ref={root}>
       {body}
-      <div role="status" className="member-status">
+      <div role="status" className={shown ? "member-status is-shown" : "member-status"}>
         {message}
       </div>
     </section>
