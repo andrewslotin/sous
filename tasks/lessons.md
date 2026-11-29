@@ -85,7 +85,11 @@
 - Check UI states for a way back and for filler, even when the spec is silent or literal. Every opened inline form
   needs a Cancel button and Esc to close it. An empty list shows nothing rather than "No one … yet" text. Prefer
   friendly words ("Hi, Ana" with "Not Ana?") over formal ones ("Using Sous as Ana" with "Change"). When the spec's
-  exact words are the problem, raise it before building, and update the spec with the user's agreement.
+  exact words are the problem, raise it before building, and update the spec with the user's agreement. A control
+  that can't act yet must show why and keep what the user did, to apply once it can: in feature 27 the user found
+  reaction icons that did nothing with no member chosen, then had to tap again after introducing themselves.
+- "Only in page memory" doesn't mean forgotten on leaving: the back/forward cache restores the JavaScript heap. Clear
+  such state on `pagehide`. Headless Chrome doesn't cache this app's `no-store` pages, so test by firing `pagehide`.
 - Before repeating a worker's claim that a state is unreachable, trace every source of the data that gates it. In
   feature 27 a worker skipped a test because "icons render only once the member list loads", and I passed that on
   without checking. The meal cards fall back to the page's own member list, so the load-error case was reachable,

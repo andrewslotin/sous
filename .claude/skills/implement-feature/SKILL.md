@@ -44,7 +44,8 @@ stand on its own:
 - **The contract between agents:** exact Rust signatures and the JSON document shape, extended from the existing
   `src/model.rs`. Pin any fixture rows (ids, positions, text) that more than one agent's tests rely on. For
   `web/` work, pin the DOM tree, class names and the CSS spacing (margins or gaps) the tests will measure. When a
-  control acts on something that loads asynchronously, pin what it does while that is still loading. In feature 23,
+  control acts on something that loads asynchronously, pin what it does while that is still loading, and while its target is disabled by an action in flight (feature 27:
+  a prompt fired while adding a name was in flight lost its focus move). In feature 23,
   Codex caught a prompt that couldn't move focus to footer choices that hadn't loaded yet. Pin each state's DOM
   and each focus move's target selector, and say the focus waits until that target renders: in feature 25 a store
   update rendered before local state changed, and focus fell to the body. A flex `gap` also spaces empty children,
@@ -76,7 +77,9 @@ independent area, for example backend and frontend. Each prompt should:
 - forbid progress text: "Keep calling tools without sending text; your only text message is the final report";
 - repeat the file-writing rule in the prompt itself ("change files only with Write/Edit, never scripts or
   heredocs"): a worker that read it only in the brief still edited `web/` with a Python script;
-- require `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` to pass before it reports;
+- require `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` to pass before it reports, and
+  for `web/` work the full browser suite, rerun after its last edit: a feature 27 worker fixed one failing test and
+  reran only that one;
 - ask for a report covering the files it changed, decisions beyond the brief, exact test counts and open issues.
 
 **Expect agents to stop early** without a report, often after 6–15 tool calls. This is normal. Do not restart them.
