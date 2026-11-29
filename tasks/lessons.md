@@ -15,8 +15,7 @@
 - When a tool call fails, or a hook stops or blocks one, tell the user at once in one line: what fired and what I'll
   do next. Never end a turn silently. Keep exploratory command chains short (at most three calls before a status
   line), and post a one-line status after loading context (before writing a brief) and before a multi-call handoff
-  such as typing a review request (the implement-feature skill, step 5, says when). Context loading counts as
-  exploration: in feature 19 I made seven reads in a row and the harness had to prompt me for a status line.
+  such as typing a review request (the implement-feature skill, steps 1 and 5, says when).
 - Change files with Edit/Write, never shell heredocs or inline scripts, and that includes `cat >>` appends. Run a
   multi-line script from a scratchpad file: multi-line inline Bash (`python3 -c`, heredocs) can trip the
   commit-message hook. Never run a placeholder or no-op command either: every Bash call needs a purpose.
@@ -25,10 +24,11 @@
 - Before reading something outside the task (e.g. the next feature's spec), say why in one line.
 - Name artifacts precisely: "agent brief (scratchpad)", not "spec".
 - Check the toolchain against the technical design's architecture before planning. Raise a missing tool once, with a recommendation.
-- Verify facts before putting them in an agent brief; agents copy mistakes. Check worker-written docs (OpenAPI
-  ranges, formats, descriptions) against the code too, before review. Read every changed prose sentence against the
-  contract table, especially quantifiers ("any value", "every other path"): Codex caught "any value is
-  `invalid_week`" for valid week paths. Validate documented example payloads against the advertised schema in a
+- Verify facts before putting them in an agent brief; agents copy mistakes. Grep for a test before telling a worker
+  to keep it: the feature 26 brief said to keep a plain-404 title assertion that never existed. Check worker-written
+  docs (OpenAPI ranges, formats, descriptions) against the code too, before review. Read every changed prose sentence
+  against the contract table, especially quantifiers ("any value", "every other path"): Codex caught "any value
+  is `invalid_week`" for valid week paths. Validate documented example payloads against the advertised schema in a
   test: `expectedRevision: null` was required but the schema said string only. Where a prose example can't be
   tested, a placeholder must keep the schema's shape or be cut with a note that the example is abbreviated: Codex
   caught `"sections": ["..."]` where sections are objects.

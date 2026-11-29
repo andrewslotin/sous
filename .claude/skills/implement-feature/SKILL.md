@@ -11,7 +11,8 @@ Keep going through the whole loop without stopping between steps. Stop only for 
 
 ## 1. Load context
 
-Read these before planning anything:
+Read these before planning anything, and post a one-line status after every three reads. The harness had to prompt
+for one in features 19 and 26:
 - the feature spec passed as the argument. Its acceptance criteria are binding.
 - `docs/README.md` (feature tracker) and `docs/technical-design.md`.
 - `tasks/lessons.md`. Apply every lesson in it.
@@ -176,4 +177,6 @@ That evidence is a test, or a check Codex did in a browser.
     `make reset` only when a migration or fixture changed.
 - **Commit only when the user asks.** Create a branch first, unless the user names one (e.g. "commit on main"). Use a single-line message with no Claude attribution and
   no Co-Authored-By. Fast-forward `main` or open a PR only when asked. Stage the session's files by name, never
-  `git add -A`: the user may have uncommitted edits of their own, which stay out unless they say otherwise.
+  `git add -A`: the user may have uncommitted edits of their own, which stay out unless they say otherwise. If a
+  file you changed also holds their edits (such as another feature's tracker row), stage only your hunks with a
+  scratchpad patch and `git apply --cached`.
