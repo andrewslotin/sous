@@ -32,3 +32,4 @@ Implement features in the order below. Each iteration includes its own verificat
 | 24 | [Reaction-aware MCP planning](features/024-reaction-aware-mcp-planning.md) | Done | 15, 23 |
 | 25 | [Quiet member selector](features/025-quiet-member-selector.md) | Done | 22, 23 |
 | 26 | [Day page title](features/026-day-page-title.md) | Done | 13 |
+| 27 | [Rate meals from the row](features/027-rate-meals-from-the-row.md) | Planned | 23, 25 |
