@@ -79,7 +79,14 @@
   Check the client's MCP logs for when it last worked before blaming a release. If the client can't reach a host that
   curl reaches, suspect the client's network permissions, not the server.
 - `tasks/lessons.md` is public: no host names, user paths, OS details or other facts about the user's setup.
+- When I raise a decision, give the cause in plain terms before the spec's or the test's wording. "With and without
+  members" made the user ask how members change a row that shows no names. The plain chain was: members exist, so
+  the icons render, so the right column widens, so the name wraps.
 - Check UI states for a way back and for filler, even when the spec is silent or literal. Every opened inline form
   needs a Cancel button and Esc to close it. An empty list shows nothing rather than "No one … yet" text. Prefer
   friendly words ("Hi, Ana" with "Not Ana?") over formal ones ("Using Sous as Ana" with "Change"). When the spec's
   exact words are the problem, raise it before building, and update the spec with the user's agreement.
+- Before repeating a worker's claim that a state is unreachable, trace every source of the data that gates it. In
+  feature 27 a worker skipped a test because "icons render only once the member list loads", and I passed that on
+  without checking. The meal cards fall back to the page's own member list, so the load-error case was reachable,
+  and the reviewer caught it.

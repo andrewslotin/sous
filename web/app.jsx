@@ -238,7 +238,11 @@ function saveMember(id) {
 }
 
 // Shared by the footer selector and the day page's reactions: the chosen id and the last loaded list (null until loaded).
-const memberStore = { state: { members: null, selectedId: storedMember() }, listeners: new Set() };
+// `kept` holds the latest icon chosen per meal (meal id to value) while no member is chosen; page memory only.
+const memberStore = { state: { members: null, selectedId: storedMember() }, listeners: new Set(), kept: new Map() };
+
+// A page restored from the back/forward cache keeps its memory: leaving the page forgets the kept choices.
+window.addEventListener("pagehide", () => memberStore.kept.clear());
 
 function setMemberState(patch) {
   memberStore.state = { ...memberStore.state, ...patch };
@@ -252,6 +256,22 @@ function subscribeMembers(listener) {
 
 function memberSnapshot() {
   return memberStore.state;
+}
+
+// Scrolls the footer's member selector to the middle of the page: smoothly, or at once for reduced motion.
+function scrollToMemberSelector(section) {
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  section.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+}
+
+// Focuses a selector control for a reaction prompt and shows the prompt message. The control keeps the focus
+// outline (`data-prompted`) until it blurs, even after a pointer click. `preventScroll` leaves the smooth scroll alone.
+function focusPrompted(target) {
+  target.setAttribute("data-prompted", "");
+  target.addEventListener("blur", () => target.removeAttribute("data-prompted"), { once: true });
+  target.focus({ preventScroll: true });
+  if (document.activeElement !== target) target.removeAttribute("data-prompted");
+  else if (memberStore.prompt) memberStore.prompt();
 }
 
 function useMemberState() {
@@ -271,7 +291,7 @@ function MemberSelector() {
   const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  // One message at a time: { kind: "using" | "taken" | "failed" | "load", member? }, or null.
+  // One message at a time: { kind: "using" | "taken" | "failed" | "load" | "prompt", member? }, or null.
   const [status, setStatus] = useState(null);
   const root = useRef(null);
   const focusNext = useRef(null);
@@ -298,10 +318,17 @@ function MemberSelector() {
       root.current.querySelector(".member-choice") ||
       root.current.querySelector(".member-introduce") ||
       root.current.querySelector(".member-retry");
-    if (!target) return;
+    // A member got chosen meanwhile (the add succeeded): the prompt is moot.
+    if (members !== null && members.some((m) => m.id === selectedId)) {
+      memberStore.focusPending = null;
+      return;
+    }
+    // Still loading, or the target is disabled while an add is in flight: wait for a later render.
+    if (!target || target.disabled) return;
     memberStore.focusPending = null;
     if (prompt.isConnected && (document.activeElement === prompt || document.activeElement === document.body)) {
-      target.focus();
+      scrollToMemberSelector(root.current);
+      focusPrompted(target);
     }
   });
 
@@ -327,9 +354,12 @@ function MemberSelector() {
 
   useEffect(() => {
     alive.current = true;
+    // A reaction icon asks for the prompt message; a load error stays, since "Try again" is then the focus target.
+    memberStore.prompt = () => setStatus((s) => (s !== null && s.kind === "load" ? s : { kind: "prompt" }));
     load();
     return () => {
       alive.current = false;
+      memberStore.prompt = null;
     };
   }, []);
 
@@ -412,6 +442,7 @@ function MemberSelector() {
   let message = null;
   if (status !== null) {
     if (status.kind === "using") message = <p className="visually-hidden">Hi, {status.member.displayName}!</p>;
+    else if (status.kind === "prompt") message = <p className="member-message">Choose who you are to rate meals.</p>;
     else if (status.kind === "failed") message = <p className="member-message">Couldn't add your name. Try again.</p>;
     else if (status.kind === "taken") {
       message = (
@@ -651,75 +682,36 @@ function focusMemberSelector(event) {
     section.querySelector(".member-choice") ||
     section.querySelector(".member-introduce") ||
     section.querySelector(".member-retry");
-  if (target) target.focus();
-  else {
-    memberStore.focusPending = event.currentTarget;
-    section.scrollIntoView();
-  }
+  scrollToMemberSelector(section);
+  if (target && !target.disabled) focusPrompted(target);
+  else memberStore.focusPending = event.currentTarget;
 }
 
 const REACTION_VALUES = ["like", "dislike"];
 
-// The recorded reactions of one meal, then the controls of the selected member (or the prompt to choose).
-// `value` is the selected member's confirmed reaction and `busy` is true while one of their writes is in flight.
-function Reactions({ members, selected, rows, value: current, busy, failed, onChoose }) {
-  const names = (value) =>
-    members
+// The design system's icon drawings: a heart and a thumbs down, 24px viewBox, drawn as outlines.
+const REACTION_ICONS = {
+  like: ["M12 20.3l-1.1-1C6.4 15.2 3.5 12.6 3.5 9.4 3.5 6.8 5.5 4.8 8.1 4.8c1.5 0 2.9.7 3.9 1.8 1-1.1 2.4-1.8 3.9-1.8 2.6 0 4.6 2 4.6 4.6 0 3.2-2.9 5.8-7.4 9.9z"],
+  dislike: [
+    "M17 3.5v10l-3.8 6.9a1.6 1.6 0 0 1-1.5.9 2 2 0 0 1-1.9-2.5l.9-3.8H5.4a1.9 1.9 0 0 1-1.9-2.2l1.2-7.2a2.4 2.4 0 0 1 2.4-2.1z",
+    "M17 3.5h3.5v10H17z",
+  ],
+};
+
+// "Ana", "Ana and Ben", "Ana, Ben and Chiara".
+function andList(names) {
+  return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+}
+
+// "Liked by Ana and Ben. Disliked by Chiara." from the known members (in selector order) and one meal's reactions.
+function reactionSummary(members, rows) {
+  const side = (value, label) => {
+    const names = members
       .filter((m) => rows.some((r) => r.memberId === m.id && r.value === value))
-      .map((m) => m.displayName)
-      .join(", ");
-  const liked = names("like");
-  const disliked = names("dislike");
-  return (
-    <div className="reactions">
-      {(liked !== "" || disliked !== "") && (
-        <div className="reaction-groups">
-          {liked !== "" && (
-            <p className="reaction-group reaction-liked">
-              <span className="reaction-label">Liked by</span> <span className="reaction-names">{liked}</span>
-            </p>
-          )}
-          {disliked !== "" && (
-            <p className="reaction-group reaction-disliked">
-              <span className="reaction-label">Disliked by</span> <span className="reaction-names">{disliked}</span>
-            </p>
-          )}
-        </div>
-      )}
-      {selected ? (
-        <div className="reaction-controls" role="group" aria-label={`Reaction for ${selected.displayName}`}>
-          <span className="reaction-member">{selected.displayName}</span>
-          <button
-            type="button"
-            className="reaction-button reaction-like"
-            aria-pressed={current === "like"}
-            aria-label={`Like for ${selected.displayName}`}
-            disabled={busy}
-            onClick={(event) => onChoose("like", event)}
-          >
-            Like
-          </button>
-          <button
-            type="button"
-            className="reaction-button reaction-dislike"
-            aria-pressed={current === "dislike"}
-            aria-label={`Dislike for ${selected.displayName}`}
-            disabled={busy}
-            onClick={(event) => onChoose("dislike", event)}
-          >
-            Dislike
-          </button>
-        </div>
-      ) : (
-        <button type="button" className="reaction-prompt" onClick={focusMemberSelector}>
-          Choose who you are to react.
-        </button>
-      )}
-      <div role="status" className="reaction-status">
-        {failed && <p className="notice">Couldn't save. Try again.</p>}
-      </div>
-    </div>
-  );
+      .map((m) => m.displayName);
+    return names.length > 0 ? `${label} ${andList(names)}.` : "";
+  };
+  return [side("like", "Liked by"), side("dislike", "Disliked by")].filter((s) => s !== "").join(" ");
 }
 
 function MealCard({ meal, members, selectedId, rows, onReaction }) {
@@ -744,12 +736,25 @@ function MealCard({ meal, members, selectedId, rows, onReaction }) {
     if (target && !target.disabled) target.focus();
   });
 
+  // A choice made before any member was chosen is saved once one is: it sets, and sends nothing if already saved.
+  useEffect(() => {
+    if (selected === null || !memberStore.kept.has(meal.id)) return;
+    const value = memberStore.kept.get(meal.id);
+    memberStore.kept.delete(meal.id);
+    if (valueOf(selected.id) !== value) write(selected.id, value, false);
+  }, [selected === null ? null : selected.id]);
+
   // Set `value` for the selected member, or clear it when it is already their confirmed reaction.
   const choose = (value, event) => {
     const memberId = selected.id;
     if (pending.includes(memberId)) return;
     const clearing = valueOf(memberId) === value;
     if (document.activeElement === event.currentTarget) refocus.current = { memberId, cls: "reaction-" + value };
+    write(memberId, value, clearing);
+  };
+
+  // Sends the write (a clear when `clearing`) and applies the answer through `onReaction`.
+  const write = (memberId, value, clearing) => {
     setFailed(false);
     setPending((list) => [...list, memberId]);
     const url = `/api/meals/${meal.id}/reactions/${memberId}`;
@@ -779,6 +784,10 @@ function MealCard({ meal, members, selectedId, rows, onReaction }) {
 
   const kind = MEAL_KINDS.includes(meal.type) ? meal.type.toLowerCase() : "snack";
   const detailsId = `meal-${meal.id}`;
+  const metaId = `${detailsId}-meta`;
+  const kcalId = `${detailsId}-kcal`;
+  const busy = selected ? pending.includes(selected.id) : false;
+  const sentence = members.length > 0 ? reactionSummary(members, rows) : "";
   const macros = [
     { label: "P", value: meal.proteinG, cls: "c-protein" },
     { label: "F", value: meal.fatG, cls: "c-fat" },
@@ -787,33 +796,71 @@ function MealCard({ meal, members, selectedId, rows, onReaction }) {
   ];
   return (
     <div className={`meal meal-${kind}${expanded ? " is-open" : ""}`} ref={root}>
-      <button
-        type="button"
-        className="meal-toggle"
-        aria-expanded={expanded}
-        aria-controls={detailsId}
-        onClick={() => setExpanded(!expanded)}
-      >
-        <span className="meal-head">
-          <span className="meal-main">
-            <span className="meal-meta">
-              <span className="meal-type">{meal.type}</span>
-              {meal.forTwo && <span className="badge badge-two">For two</span>}
-              {meal.assemblyTime && <span className="badge badge-assembly">Assemble {meal.assemblyTime}</span>}
-              {meal.cookTime && <span className="badge badge-cook">Cook {meal.cookTime}</span>}
-            </span>
-            <span className="meal-name">{meal.name}</span>
-          </span>
-          {meal.kcal > 0 && (
-            <span className="meal-kcal">
-              {fmt(meal.kcal)} <span className="meal-kcal-unit">kcal</span>
-            </span>
-          )}
+      <div className="meal-head">
+        <span className="meal-meta" id={metaId}>
           <span className="meal-indicator" aria-hidden="true">
             {expanded ? "−" : "+"}
           </span>
+          <span className="meal-type">{meal.type}</span>
+          {meal.forTwo && <span className="badge badge-two">For two</span>}
+          {meal.assemblyTime && <span className="badge badge-assembly">Assemble {meal.assemblyTime}</span>}
+          {meal.cookTime && <span className="badge badge-cook">Cook {meal.cookTime}</span>}
         </span>
-      </button>
+        {meal.kcal > 0 && (
+          <span className="meal-kcal" id={kcalId}>
+            {fmt(meal.kcal)} <span className="meal-kcal-unit">kcal</span>
+          </span>
+        )}
+        <button
+          type="button"
+          className="meal-toggle"
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          aria-describedby={meal.kcal > 0 ? `${metaId} ${kcalId}` : metaId}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {meal.name}
+        </button>
+        {members.length > 0 && (
+          <div className="reactions">
+            <div
+              className="reaction-icons"
+              role="group"
+              aria-label={selected ? `Reaction for ${selected.displayName}` : "Reaction"}
+            >
+              {REACTION_VALUES.map((value) => {
+                const word = value === "like" ? "Like" : "Dislike";
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`reaction-choice reaction-${value}`}
+                    aria-label={selected ? `${word} for ${selected.displayName}` : word}
+                    aria-pressed={selected ? valueOf(selected.id) === value : undefined}
+                    disabled={selected ? busy : false}
+                    onClick={(event) => {
+                      if (selected) choose(value, event);
+                      else {
+                        memberStore.kept.set(meal.id, value);
+                        focusMemberSelector(event);
+                      }
+                    }}
+                  >
+                    <svg className="reaction-glyph" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                      {REACTION_ICONS[value].map((d) => (
+                        <path key={d} d={d} />
+                      ))}
+                    </svg>
+                  </button>
+                );
+              })}
+            </div>
+            <div role="status" className="reaction-status">
+              {failed && <p className="reaction-message">Couldn't save. Try again.</p>}
+            </div>
+          </div>
+        )}
+      </div>
       {expanded && (
         <div className="meal-details" id={detailsId}>
           <p className="meal-desc">{meal.description}</p>
@@ -843,17 +890,7 @@ function MealCard({ meal, members, selectedId, rows, onReaction }) {
               <span>{meal.tip}</span>
             </div>
           )}
-          {members.length > 0 && (
-            <Reactions
-              members={members}
-              selected={selected}
-              rows={rows}
-              value={selected ? valueOf(selected.id) : null}
-              busy={selected ? pending.includes(selected.id) : false}
-              failed={failed}
-              onChoose={choose}
-            />
-          )}
+          {sentence !== "" && <p className="reaction-summary">{sentence}</p>}
         </div>
       )}
     </div>

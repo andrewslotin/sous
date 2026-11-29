@@ -461,7 +461,8 @@ fn sums_before_rounding_and_trims_trailing_zero() {
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn day_pages_show_empty_states_and_meals_again() {
     let h = Harness::start("", 1280);
-    let monday_names = h.js("[...document.querySelectorAll('.meal-name')].map(e => e.textContent)");
+    let monday_names =
+        h.js("[...document.querySelectorAll('.meal-toggle')].map(e => e.textContent)");
     assert_eq!(monday_names.as_array().unwrap().len(), 4);
 
     // Wednesday has a day record but no meals.
@@ -481,7 +482,7 @@ fn day_pages_show_empty_states_and_meals_again() {
     // Monday shows its meals and summary again.
     h.goto("/2026-10-26");
     assert_eq!(
-        h.js("[...document.querySelectorAll('.meal-name')].map(e => e.textContent)"),
+        h.js("[...document.querySelectorAll('.meal-toggle')].map(e => e.textContent)"),
         monday_names
     );
     assert_eq!(h.summary(), ["1570.5", "73.3", "74.4", "149", "28.5"]);
@@ -534,10 +535,16 @@ fn script_terminating_names_render_as_text() {
     let sql = crafted_week(46, &[(XSS_NAME, [100.0, 1.0, 1.0, 1.0, 1.0])]);
     let h = Harness::start(&sql, 1280);
     h.goto("/2026/46");
-    assert_eq!(h.text(".meal-name"), XSS_NAME);
+    assert_eq!(h.text(".meal-toggle"), XSS_NAME);
     assert_eq!(h.js("typeof window.pwned"), "undefined");
-    assert_eq!(h.js("document.querySelectorAll('.meal-name b').length"), 0);
-    assert_eq!(h.js("document.querySelectorAll('.meal-name *').length"), 0);
+    assert_eq!(
+        h.js("document.querySelectorAll('.meal-toggle b').length"),
+        0
+    );
+    assert_eq!(
+        h.js("document.querySelectorAll('.meal-toggle *').length"),
+        0
+    );
 }
 
 /// No overlapping summary items, values fit their boxes, no horizontal page overflow.
@@ -2695,6 +2702,11 @@ impl Harness {
 
     /// Wait for fonts, then write a full-page PNG to `target/visual/<file>`.
     fn capture_file(&self, file: &str) {
+        self.capture_png(file, true);
+    }
+
+    /// Like `capture_file`, but `beyond_viewport` false writes only the viewport.
+    fn capture_png(&self, file: &str, beyond_viewport: bool) {
         use headless_chrome::protocol::cdp::Page::{
             CaptureScreenshot, CaptureScreenshotFormatOption,
         };
@@ -2708,7 +2720,7 @@ impl Harness {
                 quality: None,
                 clip: None,
                 from_surface: Some(true),
-                capture_beyond_viewport: Some(true),
+                capture_beyond_viewport: Some(beyond_viewport),
                 optimize_for_speed: None,
             })
             .unwrap()
@@ -2966,7 +2978,10 @@ fn week_saved_through_mcp_renders_in_the_browser() {
     h.goto("/2026/45");
     assert_eq!(h.heading(), "Monday, November 2");
     assert_eq!(h.texts(".prep-title"), ["Sunday prep"]);
-    assert_eq!(h.texts(".meal-name"), ["Overnight Oats", "Red Lentil Soup"]);
+    assert_eq!(
+        h.texts(".meal-toggle"),
+        ["Overnight Oats", "Red Lentil Soup"]
+    );
     assert_eq!(h.texts(".subtitle"), ["Saved by an assistant"]);
     assert_eq!(h.texts(".reminder-title"), ["Soak the oats"]);
     assert_eq!(h.texts(".shop-label"), ["Monday Shop"]);
@@ -3454,7 +3469,7 @@ fn tokens_apply_in_light_and_dark() {
             "{s} body"
         );
         assert_eq!(
-            h.styles(".meal-name", &["color"]),
+            h.styles(".meal-toggle", &["color"]),
             [t.rgb("ink")],
             "{s} text"
         );
@@ -3772,7 +3787,7 @@ const CONTRAST_JS: &str = r#"(() => {
   const cal = bgOf(q('#calendar'));
   const blue = bgOf(q('#calendar .cal-selected'));
   return {
-    body: text('.meal-name'),
+    body: text('.meal-toggle'),
     bodyOnPaper: text('.day-heading'),
     mealType: text('.meal-type'),
     mealKcalUnit: text('.meal-kcal-unit'),
@@ -3989,7 +4004,6 @@ fn keyboard_focus_shows_a_two_pixel_focus_outline() {
             "#calendar a.cal-cell",
             "a.day-step[href]",
             ".day-toggle",
-            ".meal-toggle",
             ".shop-toggle",
             ".prep-toggle",
             "#calendar button",
@@ -4003,6 +4017,28 @@ fn keyboard_focus_shows_a_two_pixel_focus_outline() {
             );
             assert_no_clipping_ancestor(&h);
         }
+        // The meal toggle draws its ring on its ::after, which covers the whole row; its own outline is off.
+        h.tab_to(".meal-toggle");
+        let what = format!("{} meal toggle", t.scheme);
+        assert_eq!(
+            h.js(
+                "(() => { const own = getComputedStyle(document.activeElement); \
+                  const s = getComputedStyle(document.activeElement, '::after'); \
+                  return [own.outlineStyle, s.outlineStyle, s.outlineWidth, s.outlineColor, s.outlineOffset]; })()"
+            ),
+            serde_json::json!(["none", "solid", "2px", ink, "2px"]),
+            "{what}"
+        );
+        assert_no_clipping_ancestor(&h);
+        // The closed toggle clips its own text, but not the ring: it is unpositioned, so the ::after's
+        // containing block is the row, whose box the ring outlines.
+        assert_eq!(
+            h.js("(() => { const t = document.activeElement; \
+                  return [t.closest('.meal').classList.contains('is-open'), getComputedStyle(t).position, \
+                          getComputedStyle(t).overflow, getComputedStyle(t.parentElement).position]; })()"),
+            serde_json::json!([false, "static", "hidden", "relative"]),
+            "{what} closed row"
+        );
         // The radio: its own outline and the label text beside it, which is what shows.
         h.tab_to("input[name=theme]");
         let what = format!("{} radio", t.scheme);
@@ -7106,6 +7142,13 @@ fn members_sql() -> String {
     member_row(ANA, "Ana") + &member_row(BEN, "Ben")
 }
 
+const CHIARA: &str = "000000c1-0000-4000-8000-000000000004";
+
+/// Chiara, Ben and Ana, inserted in reverse: the list sorts by name, so the page shows Ana, Ben, Chiara.
+fn members_three_sql() -> String {
+    member_row(CHIARA, "Chiara") + &member_row(BEN, "Ben") + &member_row(ANA, "Ana")
+}
+
 /// Ana, Ben and the 80-character name.
 fn members_with_long_sql() -> String {
     members_sql() + &member_row(LONG_ID, &long_member_name())
@@ -7904,6 +7947,12 @@ const HOLD_REACTION: &str = "(() => { const f = window.fetch; window.__hold = fa
         return new Promise((resolve) => { window.__release = () => resolve(f.call(window, u, o)); }); } \
       return f.apply(this, arguments); }; })();";
 
+/// Counts every reaction write (any method on a `/reactions/` URL) in `window.__writes`.
+const COUNT_REACTION_WRITES: &str = "(() => { const f = window.fetch; window.__writes = 0; \
+    window.fetch = function (u, o) { \
+      if (o && o.method && String(u).includes('/reactions/')) window.__writes++; \
+      return f.apply(this, arguments); }; })();";
+
 /// Answers reaction writes with a 503 while `window.__fail` is true.
 const FAIL_REACTION: &str = "(() => { const f = window.fetch; window.__fail = false; \
     window.fetch = function (u, o) { \
@@ -7935,7 +7984,7 @@ impl Harness {
     /// The `aria-pressed` values of the `index`th meal's two buttons.
     fn pressed(&self, index: usize) -> Vec<String> {
         serde_json::from_value(self.js(&format!(
-            "[...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-button')] \
+            "[...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-choice')] \
              .map(b => b.getAttribute('aria-pressed'))"
         )))
         .unwrap()
@@ -7943,19 +7992,59 @@ impl Harness {
 
     fn wait_pressed(&self, index: usize, like: bool, dislike: bool) {
         self.wait_for(&format!(
-            "(() => {{ const b = [...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-button')] \
+            "(() => {{ const b = [...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-choice')] \
                .map(x => x.getAttribute('aria-pressed') === 'true' && !x.disabled); \
                return b.length === 2 && b[0] === {like} && b[1] === {dislike}; }})()"
         ));
     }
 
-    /// The recorded groups of the `index`th meal, as displayed.
-    fn groups(&self, index: usize) -> Vec<String> {
-        serde_json::from_value(self.js(&format!(
-            "[...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-group')] \
-             .map(e => e.textContent)"
-        )))
+    /// The summary sentence of the `index`th meal, or an empty string when it shows none.
+    fn summary_text(&self, index: usize) -> String {
+        self.js(&format!(
+            "(() => {{ const p = document.querySelectorAll('.meal')[{index}].querySelector('.reaction-summary'); \
+               return p ? p.textContent : ''; }})()"
+        ))
+        .as_str()
         .unwrap()
+        .to_string()
+    }
+
+    /// Scroll the element (a JS expression) to the middle of the window and return its box as
+    /// `[left, top, right, bottom]` in window coordinates.
+    fn box_of(&self, expr: &str) -> [f64; 4] {
+        let v = self.js(&format!(
+            "(() => {{ const e = {expr}; e.scrollIntoView({{ block: 'center' }}); \
+               const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }})()"
+        ));
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// A real mouse click at window coordinates (hit testing included).
+    fn click_xy(&self, x: f64, y: f64) {
+        use headless_chrome::browser::tab::point::Point;
+        self.tab.click_point(Point { x, y }).unwrap();
+    }
+
+    /// The `aria-expanded` of the `index`th meal's toggle.
+    fn meal_expanded(&self, index: usize) -> String {
+        self.js(&format!(
+            "document.querySelectorAll('.meal-toggle')[{index}].getAttribute('aria-expanded')"
+        ))
+        .as_str()
+        .unwrap()
+        .to_string()
+    }
+
+    /// Wait until the first meal's icon group is named for `name`.
+    fn wait_group(&self, name: &str) {
+        self.wait_for(&format!(
+            "document.querySelector('.reaction-icons').getAttribute('aria-label') === 'Reaction for {name}'"
+        ));
+    }
+
+    /// How many reaction writes the page has sent since it loaded (needs `COUNT_REACTION_WRITES`).
+    fn reaction_writes(&self) -> u64 {
+        self.js("window.__writes").as_u64().unwrap()
     }
 
     /// Use the footer to choose the member called `name` (opening the choices first when needed).
@@ -7973,7 +8062,7 @@ impl Harness {
 
     fn disabled_buttons(&self, index: usize) -> Vec<bool> {
         serde_json::from_value(self.js(&format!(
-            "[...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-button')] \
+            "[...document.querySelectorAll('.meal')[{index}].querySelectorAll('.reaction-choice')] \
              .map(b => b.disabled)"
         )))
         .unwrap()
@@ -8011,76 +8100,66 @@ fn reactions_are_per_member_and_persist() {
     h.wait_for("document.querySelector('.reaction-like') !== null");
     h.click(".reaction-like");
     h.wait_pressed(0, true, false);
-    assert_eq!(h.groups(0), ["Liked by Ana"]);
+    assert_eq!(h.summary_text(0), "Liked by Ana.");
 
-    // Switching in the footer shows Ben's own, unpressed controls; Ana's reaction stays listed.
+    // Switching in the footer shows Ben's own, unpressed icons; Ana's reaction stays in the sentence.
     h.footer_choose("Ben");
-    h.wait_for("document.querySelector('.reaction-member').textContent === 'Ben'");
+    h.wait_group("Ben");
     assert_eq!(h.pressed(0), ["false", "false"]);
-    assert_eq!(h.groups(0), ["Liked by Ana"]);
+    assert_eq!(h.summary_text(0), "Liked by Ana.");
     h.click(".reaction-dislike");
     h.wait_pressed(0, false, true);
-    assert_eq!(h.groups(0), ["Liked by Ana", "Disliked by Ben"]);
+    assert_eq!(h.summary_text(0), "Liked by Ana. Disliked by Ben.");
 
     h.goto_page("/2026-10-26");
     h.member_ready();
     h.expand_meal(0);
-    assert_eq!(h.groups(0), ["Liked by Ana", "Disliked by Ben"]);
+    assert_eq!(h.summary_text(0), "Liked by Ana. Disliked by Ben.");
     assert_eq!(h.pressed(0), ["false", "true"]);
     h.footer_choose("Ana");
-    h.wait_for("document.querySelector('.reaction-member').textContent === 'Ana'");
+    h.wait_group("Ana");
     assert_eq!(h.pressed(0), ["true", "false"]);
 }
 
-/// Names in a group follow the member order, whatever the order the rows were stored in.
+/// Names in the sentence follow the member order, whatever the order the rows were stored in.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
-fn reaction_groups_list_names_in_member_order() {
+fn reaction_summary_lists_names_in_member_order() {
     let sql = reaction_row(BREAKFAST, BEN, "like") + &reaction_row(BREAKFAST, ANA, "like");
     let h = Harness::reactions_page(&sql, Some(ANA));
-    assert_eq!(h.groups(0), ["Liked by Ana, Ben"]);
-    assert_eq!(h.count(".reaction-disliked"), 0);
-    assert_eq!(h.count(".reaction-groups"), 1);
-    // No counts or totals anywhere in the block.
+    assert_eq!(h.summary_text(0), "Liked by Ana and Ben.");
+    assert_eq!(h.count(".reaction-summary"), 1);
+    // No counts or totals in the sentence.
     assert_eq!(
-        h.js("/\\d/.test(document.querySelector('.reactions').textContent)"),
+        h.js("/\\d/.test(document.querySelector('.reaction-summary').textContent)"),
         false
     );
 }
 
-/// With nobody selected the groups stay, the controls are replaced by the prompt, and choosing or
-/// introducing a member brings the controls without a navigation.
+/// With nobody chosen the icons are outlines named Like and Dislike; choosing one leads to the member
+/// selector, and choosing or introducing a member names the icons for that member without a navigation.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn reaction_prompt_leads_to_the_member_selector() {
     let h = Harness::reactions_page(&reaction_row(BREAKFAST, BEN, "like"), None);
-    assert_eq!(h.groups(0), ["Liked by Ben"]);
-    assert_eq!(
-        h.texts(".reaction-prompt"),
-        ["Choose who you are to react."]
-    );
-    assert_eq!(h.count(".reaction-controls, .reaction-button"), 0);
+    assert_eq!(h.summary_text(0), "Liked by Ben.");
+    assert_eq!(h.count(".reaction-prompt"), 0);
+    assert_eq!(h.count(".reaction-choice"), 8);
     h.js("window.__marker = 'alive'");
 
-    h.click(".reaction-prompt");
+    h.click(".reaction-like");
     h.wait_for("document.activeElement.classList.contains('member-choice')");
     assert_eq!(h.text(".member-choice:focus"), "Ana");
-    // The selector was scrolled into view.
-    assert_eq!(
-        h.js(
-            "(() => { const r = document.querySelector('.member').getBoundingClientRect(); \
-              return r.top >= 0 && r.bottom <= window.innerHeight; })()"
-        ),
-        true
+    // The selector is scrolled into view (smoothly, so wait for it).
+    h.wait_for(
+        "(() => { const r = document.querySelector('.member').getBoundingClientRect(); \
+          return r.top >= 0 && r.bottom <= window.innerHeight; })()",
     );
     h.press("Enter");
-    h.wait_for("document.querySelector('.reaction-controls') !== null");
-    assert_eq!(h.count(".reaction-prompt"), 0);
-    assert_eq!(
-        h.js("document.querySelector('.reaction-controls').getAttribute('aria-label')"),
-        "Reaction for Ana"
-    );
-    assert_eq!(h.groups(0), ["Liked by Ben"]);
+    h.wait_group("Ana");
+    // The heart chosen before Ana was kept and is now saved for her.
+    h.wait_pressed(0, true, false);
+    assert_eq!(h.summary_text(0), "Liked by Ana and Ben.");
 
     // Introducing a new member shows that member's controls.
     h.click(".member-change");
@@ -8088,7 +8167,7 @@ fn reaction_prompt_leads_to_the_member_selector() {
     h.type_member_name("Cleo");
     h.press("Enter");
     h.wait_using("Cleo");
-    h.wait_for("document.querySelector('.reaction-member').textContent === 'Cleo'");
+    h.wait_group("Cleo");
     assert_eq!(h.pressed(0), ["false", "false"]);
     assert_eq!(h.js("window.__marker"), "alive");
     assert_eq!(h.pathname(), "/2026-10-26");
@@ -8113,7 +8192,7 @@ fn pending_list_page() -> Harness {
     h.goto_page("/2026-10-26");
     h.wait_for("window.__release !== undefined");
     h.expand_meal(0);
-    h.wait_for("document.querySelector('.reaction-prompt') !== null");
+    h.wait_for("document.querySelector('.reaction-like') !== null");
     h
 }
 
@@ -8122,11 +8201,18 @@ fn pending_list_page() -> Harness {
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn reaction_prompt_focuses_the_selector_once_the_list_arrives() {
     let h = pending_list_page();
-    h.click(".reaction-prompt");
+    h.click(".reaction-like");
     assert_eq!(h.count(".member-choice"), 0);
     h.js("window.__release()");
     h.wait_for("document.activeElement.classList.contains('member-choice')");
     assert_eq!(h.text(".member-choice:focus"), "Ana");
+    // The outline and the message arrive with the focus, not at the click.
+    assert_eq!(
+        h.js("document.activeElement.hasAttribute('data-prompted')"),
+        true
+    );
+    h.wait_for("document.querySelector('.member-status').classList.contains('is-shown')");
+    assert_eq!(h.member_status(), PROMPT_MESSAGE);
 }
 
 /// A pending prompt request is dropped when the user has moved focus elsewhere.
@@ -8134,7 +8220,7 @@ fn reaction_prompt_focuses_the_selector_once_the_list_arrives() {
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn reaction_prompt_request_is_dropped_when_focus_moved() {
     let h = pending_list_page();
-    h.click(".reaction-prompt");
+    h.click(".reaction-dislike");
     h.js("document.querySelector('.meal-toggle').focus()");
     h.js("window.__release()");
     h.wait_for("document.querySelector('.member-choice') !== null");
@@ -8142,36 +8228,472 @@ fn reaction_prompt_request_is_dropped_when_focus_moved() {
         h.js("document.activeElement.classList.contains('meal-toggle')"),
         true
     );
+    // Neither the outline nor the message follows.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(h.count("[data-prompted]"), 0);
+    assert_eq!(h.member_status(), "");
+    assert_eq!(h.count(".member-status.is-shown"), 0);
 }
 
-/// Set, change and clear with the pointer; the groups and buttons follow the server's answers.
+const PROMPT_MESSAGE: &str = "Choose who you are to rate meals.";
+
+/// Logs every `scrollIntoView` and `focus` call (arguments and the element's class) and calls through.
+const LOG_PROMPT_CALLS: &str = "(() => { window.__scrolls = []; window.__focuses = []; \
+    const s = Element.prototype.scrollIntoView; \
+    Element.prototype.scrollIntoView = function (a) { \
+      window.__scrolls.push({ cls: String(this.className), arg: a }); return s.apply(this, arguments); }; \
+    const f = HTMLElement.prototype.focus; \
+    HTMLElement.prototype.focus = function (o) { \
+      window.__focuses.push({ cls: String(this.className), preventScroll: !!(o && o.preventScroll) }); \
+      return f.apply(this, arguments); }; })();";
+
+/// Emulate light colours with `prefers-reduced-motion: reduce` (this replaces any other emulated feature).
+fn emulate_reduced_motion(tab: &Tab) {
+    tab.call_method(SetEmulatedMedia {
+        media: None,
+        features: Some(vec![
+            MediaFeature {
+                name: "prefers-color-scheme".to_string(),
+                value: "light".to_string(),
+            },
+            MediaFeature {
+                name: "prefers-reduced-motion".to_string(),
+                value: "reduce".to_string(),
+            },
+        ]),
+    })
+    .unwrap();
+}
+
+impl Harness {
+    /// A day page with members, nobody chosen, and the call logger installed.
+    fn prompt_page(width: u32) -> Harness {
+        day_with(&members_sql(), width, None, &[LOG_PROMPT_CALLS])
+    }
+
+    /// Wait until the first name has focus with the standard outline, the prompt message and is in view.
+    fn assert_prompted(&self, what: &str) {
+        self.wait_for("document.activeElement.classList.contains('member-choice')");
+        assert_eq!(self.text(".member-choice:focus"), "Ana", "{what}");
+        assert_eq!(
+            self.js("document.activeElement.hasAttribute('data-prompted')"),
+            true,
+            "{what}"
+        );
+        assert_eq!(
+            self.js(
+                "(() => { const s = getComputedStyle(document.activeElement); \
+                     return [s.outlineStyle, s.outlineWidth, s.outlineColor]; })()"
+            ),
+            serde_json::json!(["solid", "2px", self.token_color("focus")]),
+            "{what}"
+        );
+        self.wait_for("document.querySelector('.member-status').classList.contains('is-shown')");
+        assert_eq!(self.member_status(), PROMPT_MESSAGE, "{what}");
+        self.wait_for(
+            "(() => { const r = document.querySelector('.member').getBoundingClientRect(); \
+              return r.top >= 0 && r.bottom <= window.innerHeight; })()",
+        );
+    }
+}
+
+/// A pointer click on an icon with nobody chosen: focus, the standard outline, the message, and the
+/// selector scrolled into view, in both themes.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_after_a_pointer_click() {
+    let h = Harness::prompt_page(375);
+    for t in [LIGHT, DARK] {
+        h.use_theme(&t);
+        h.reload_as(None, "/2026-10-26");
+        assert_eq!(h.member_status(), "");
+        h.click(".reaction-like");
+        h.assert_prompted(t.scheme);
+    }
+}
+
+/// The scroll is smooth, or instant with reduced motion; focus never scrolls the page on its own.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_scroll_follows_reduced_motion() {
+    let h = Harness::prompt_page(375);
+    h.click(".reaction-dislike");
+    h.assert_prompted("smooth");
+    assert_eq!(
+        h.js("window.__scrolls.filter(s => s.cls === 'member').map(s => s.arg)"),
+        serde_json::json!([{ "behavior": "smooth", "block": "center" }])
+    );
+    assert_eq!(
+        h.js("window.__focuses.filter(f => f.cls.includes('member-choice'))"),
+        serde_json::json!([{ "cls": "member-choice", "preventScroll": true }])
+    );
+
+    emulate_reduced_motion(&h.tab);
+    h.reload_as(None, "/2026-10-26");
+    h.click(".reaction-like");
+    h.assert_prompted("reduced");
+    assert_eq!(
+        h.js("window.__scrolls.filter(s => s.cls === 'member').map(s => s.arg)"),
+        serde_json::json!([{ "behavior": "auto", "block": "center" }])
+    );
+    assert_eq!(
+        h.js("window.__focuses.filter(f => f.cls.includes('member-choice'))"),
+        serde_json::json!([{ "cls": "member-choice", "preventScroll": true }])
+    );
+}
+
+/// The same by keyboard: Tab to a heart and press Enter.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_after_the_keyboard() {
+    let h = Harness::prompt_page(375);
+    h.tab_to(".reaction-like");
+    h.press("Enter");
+    h.assert_prompted("keyboard");
+}
+
+/// The outline goes with focus: it does not return on a later script focus after a mouse click.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_outline_goes_with_focus() {
+    let h = Harness::prompt_page(375);
+    h.click(".reaction-like");
+    h.assert_prompted("first");
+    // A real click on a meal toggle moves focus away.
+    h.click(".meal-toggle");
+    h.wait_for("document.activeElement.classList.contains('meal-toggle')");
+    assert_eq!(h.count("[data-prompted]"), 0);
+    h.js("document.querySelector('.member-choice').focus()");
+    assert_eq!(
+        h.js("document.activeElement.classList.contains('member-choice')"),
+        true
+    );
+    assert_eq!(h.count("[data-prompted]"), 0);
+    assert_eq!(
+        h.js("getComputedStyle(document.activeElement).outlineStyle"),
+        "none"
+    );
+}
+
+/// The message goes when the selector says something else: a choice, or "Introduce yourself".
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_message_is_replaced() {
+    let h = Harness::prompt_page(375);
+    h.click(".reaction-like");
+    h.assert_prompted("choose");
+    h.click(".member-choice");
+    h.wait_using("Ana");
+    assert_eq!(h.member_status(), "Hi, Ana!");
+    assert_eq!(h.count(".member-message"), 0);
+
+    h.reload_as(None, "/2026-10-26");
+    h.click(".reaction-dislike");
+    h.assert_prompted("introduce");
+    h.click(".member-introduce");
+    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    assert_eq!(h.member_status(), "");
+    assert_eq!(h.count(".member-status.is-shown"), 0);
+}
+
+/// Holds `/api/members` POSTs while `window.__hold` is true; `window.__release()` then answers with
+/// `window.__answer` (a status) when set, else passes the request on to the server.
+const HOLD_POST_ANSWER: &str = "(() => { const f = window.fetch; window.__hold = false; \
+    window.fetch = function (u, o) { \
+      if (window.__hold && o && o.method === 'POST') { \
+        return new Promise((resolve) => { window.__release = () => resolve( \
+          window.__answer ? new Response('{}', { status: window.__answer }) : f.call(window, u, o)); }); } \
+      return f.apply(this, arguments); }; })();";
+
+impl Harness {
+    /// Open the add form, type `name`, hold the POST, press Add and click a heart while it is pending.
+    /// Nothing may have focus or a message from the prompt yet.
+    fn prompt_while_adding(&self, name: &str) {
+        self.type_member_name(name);
+        self.js("window.__hold = true");
+        self.click(".member-add");
+        self.wait_for("document.querySelector('.member-add').disabled");
+        self.click(".reaction-like");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            self.js("document.activeElement.classList.contains('member-choice')"),
+            false
+        );
+        assert_eq!(self.count("[data-prompted]"), 0);
+        assert!(!self.member_status().contains(PROMPT_MESSAGE));
+    }
+}
+
+/// The prompt waits while adding a name is in flight, and shows once the add fails and the names are enabled.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_waits_for_a_failed_add() {
+    for (answer, name) in [(500, "Cleo"), (0, "ana")] {
+        let h = day_with(&members_sql(), 375, None, &[HOLD_POST_ANSWER]);
+        h.js(&format!("window.__answer = {answer}"));
+        h.prompt_while_adding(name);
+        h.js("(window.__hold = false, window.__release())");
+        h.wait_for("!document.querySelector('.member-choice').disabled");
+        h.assert_prompted(&format!("answer {answer}"));
+    }
+}
+
+/// The prompt is dropped when the add succeeds: the new member is chosen and nothing is prompted.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_is_dropped_by_a_successful_add() {
+    let h = day_with(&members_sql(), 375, None, &[HOLD_POST_ANSWER]);
+    h.prompt_while_adding("Cleo");
+    h.js("(window.__hold = false, window.__release())");
+    h.wait_using("Cleo");
+    h.wait_for("document.activeElement.classList.contains('member-change')");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!h.member_status().contains(PROMPT_MESSAGE));
+    assert_eq!(h.count("[data-prompted]"), 0);
+    h.click(".member-change");
+    h.wait_for("document.activeElement.matches('.member-choice[aria-pressed=true]')");
+    assert_eq!(h.text(".member-choice:focus"), "Cleo");
+    assert_eq!(h.count("[data-prompted]"), 0);
+    assert!(!h.member_status().contains(PROMPT_MESSAGE));
+}
+
+/// With the footer's list failing, the icons still render from the page's members: focus goes to "Try again"
+/// and the load error stays in place of the prompt.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_keeps_the_load_error() {
+    let h = day_with(&members_sql(), 375, None, &[FAIL_FIRST_LIST]);
+    h.wait_for("document.querySelector('.member-retry') !== null");
+    assert_eq!(
+        h.member_status(),
+        "Couldn't load household members. Try again"
+    );
+    h.click(".reaction-like");
+    h.wait_for("document.activeElement.classList.contains('member-retry')");
+    assert_eq!(
+        h.js("document.activeElement.hasAttribute('data-prompted')"),
+        true
+    );
+    assert_eq!(
+        h.js(
+            "(() => { const s = getComputedStyle(document.activeElement); \
+              return [s.outlineStyle, s.outlineWidth, s.outlineColor]; })()"
+        ),
+        serde_json::json!(["solid", "2px", h.token_color("focus")])
+    );
+    h.wait_for(
+        "(() => { const r = document.querySelector('.member').getBoundingClientRect(); \
+          return r.top >= 0 && r.bottom <= window.innerHeight; })()",
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        h.member_status(),
+        "Couldn't load household members. Try again"
+    );
+}
+
+/// Records every reaction write as "METHOD url body" in `window.__sent`.
+const LOG_REACTION_WRITES: &str = "(() => { const f = window.fetch; window.__sent = []; \
+    window.fetch = function (u, o) { \
+      if (o && o.method && String(u).includes('/reactions/')) \
+        window.__sent.push(o.method + ' ' + u + (o.body ? ' ' + o.body : '')); \
+      return f.apply(this, arguments); }; })();";
+
+impl Harness {
+    /// A day page with `sql`, nobody chosen, writes logged and failing while `window.__fail`.
+    fn kept_page(sql: &str) -> Harness {
+        day_with(
+            &(members_sql() + sql),
+            375,
+            None,
+            &[LOG_REACTION_WRITES, FAIL_REACTION],
+        )
+    }
+
+    /// Click the `value` icon ("like" or "dislike") of the `index`th meal.
+    fn click_icon(&self, index: usize, value: &str) {
+        self.js(&format!(
+            "document.querySelectorAll('.meal')[{index}].querySelector('.reaction-{value}').click()"
+        ));
+    }
+
+    fn sent(&self) -> Vec<String> {
+        serde_json::from_value(self.js("window.__sent")).unwrap()
+    }
+
+    fn put(meal: &str, member: &str, value: &str) -> String {
+        format!("PUT /api/meals/{meal}/reactions/{member} {{\"value\":\"{value}\"}}")
+    }
+
+    /// Wait long enough that a write that was going to be sent has been.
+    fn settle(&self) {
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
+/// K1: an icon chosen before a member is saved when one is chosen, and it survives a reload.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn kept_choice_is_saved_for_the_chosen_member() {
+    let h = Harness::kept_page("");
+    h.click_icon(0, "like");
+    h.click(".member-choice");
+    h.wait_using("Ana");
+    h.wait_pressed(0, true, false);
+    assert_eq!(h.sent(), [Harness::put(BREAKFAST, ANA, "like")]);
+    h.reload_as(Some(ANA), "/2026-10-26");
+    h.wait_pressed(0, true, false);
+}
+
+/// K2: the latest icon per meal is kept; other meals keep their own.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn kept_choices_keep_the_latest_per_meal() {
+    let h = Harness::kept_page("");
+    h.click_icon(0, "dislike");
+    h.click_icon(0, "like");
+    h.click_icon(1, "dislike");
+    h.click(".member-choice");
+    h.wait_pressed(0, true, false);
+    h.wait_pressed(1, false, true);
+    let sent = h.sent();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent.iter().all(|s| s.starts_with("PUT ")), "{sent:?}");
+    assert!(
+        sent.contains(&Harness::put(BREAKFAST, ANA, "like")),
+        "{sent:?}"
+    );
+}
+
+/// K3: introducing a new name saves the kept choice for it.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn kept_choice_is_saved_for_an_introduced_member() {
+    let h = Harness::kept_page("");
+    h.click_icon(0, "like");
+    h.type_member_name("Cleo");
+    h.click(".member-add");
+    h.wait_using("Cleo");
+    h.wait_pressed(0, true, false);
+    let sent = h.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].starts_with(&format!("PUT /api/meals/{BREAKFAST}/reactions/")));
+    assert!(sent[0].ends_with("{\"value\":\"like\"}"));
+    assert!(!sent[0].contains(ANA) && !sent[0].contains(BEN), "{sent:?}");
+}
+
+/// K4: the same value already saved sends nothing and clears nothing.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn kept_choice_equal_to_the_saved_one_sends_nothing() {
+    let h = Harness::kept_page(&reaction_row(BREAKFAST, ANA, "like"));
+    h.click_icon(0, "like");
+    h.click(".member-choice");
+    h.wait_using("Ana");
+    h.wait_pressed(0, true, false);
+    h.settle();
+    assert_eq!(h.sent(), Vec::<String>::new());
+    h.wait_pressed(0, true, false);
+}
+
+/// K5: a different saved value is replaced.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn kept_choice_replaces_a_different_saved_one() {
+    let h = Harness::kept_page(&reaction_row(BREAKFAST, ANA, "dislike"));
+    h.click_icon(0, "like");
+    h.click(".member-choice");
+    h.wait_pressed(0, true, false);
+    assert_eq!(h.sent(), [Harness::put(BREAKFAST, ANA, "like")]);
+}
+
+/// K6: a failed save shows the notice on the row and keeps the confirmed state.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn kept_choice_failure_shows_the_notice() {
+    let h = Harness::kept_page("");
+    h.click_icon(0, "like");
+    h.js("window.__fail = true");
+    h.click(".member-choice");
+    h.wait_for("document.querySelector('.reaction-message') !== null");
+    assert_eq!(h.reaction_status(), "Couldn't save. Try again.");
+    assert_eq!(h.pressed(0), ["false", "false"]);
+}
+
+/// K7: a reload forgets the kept choice.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn kept_choice_is_forgotten_on_reload() {
+    let h = Harness::kept_page("");
+    h.click_icon(0, "like");
+    h.reload_as(None, "/2026-10-26");
+    h.click(".member-choice");
+    h.wait_using("Ana");
+    h.settle();
+    assert_eq!(h.sent(), Vec::<String>::new());
+    assert_eq!(h.pressed(0), ["false", "false"]);
+}
+
+/// K7b: leaving the page forgets the kept choice. Headless Chrome won't restore this page from the back/forward
+/// cache (the server sends `Cache-Control: no-store`), so a real `pagehide` is fired on the window instead.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn kept_choice_is_forgotten_on_leaving_the_page() {
+    let h = Harness::kept_page("");
+    h.click_icon(0, "like");
+    h.js("window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))");
+    h.click(".member-choice");
+    h.wait_using("Ana");
+    h.settle();
+    assert_eq!(h.sent(), Vec::<String>::new());
+    assert_eq!(h.pressed(0), ["false", "false"]);
+}
+
+/// K8: "Choose Ana" after a taken name applies the kept choice too.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn kept_choice_is_saved_after_a_taken_name() {
+    let h = Harness::kept_page("");
+    h.click_icon(0, "like");
+    h.type_member_name("ana");
+    h.click(".member-add");
+    h.wait_for("document.querySelector('.member-taken') !== null");
+    h.settle();
+    assert_eq!(h.sent(), Vec::<String>::new());
+    h.click(".member-taken");
+    h.wait_using("Ana");
+    h.wait_pressed(0, true, false);
+    assert_eq!(h.sent(), [Harness::put(BREAKFAST, ANA, "like")]);
+}
+
+/// Set, change and clear with the pointer; the icons and the sentence follow the server's answers.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn reactions_set_change_and_clear_with_the_pointer() {
     let h = Harness::reactions_page("", Some(ANA));
     assert_eq!(h.pressed(0), ["false", "false"]);
-    assert_eq!(h.count(".reaction-groups"), 0);
+    assert_eq!(h.count(".reaction-summary"), 0);
     h.click(".reaction-like");
     h.wait_pressed(0, true, false);
-    assert_eq!(h.groups(0), ["Liked by Ana"]);
+    assert_eq!(h.summary_text(0), "Liked by Ana.");
     h.click(".reaction-dislike");
     h.wait_pressed(0, false, true);
-    assert_eq!(h.groups(0), ["Disliked by Ana"]);
+    assert_eq!(h.summary_text(0), "Disliked by Ana.");
 
     // Reload: the stored state is shown.
     h.goto_page("/2026-10-26");
     h.expand_meal(0);
     assert_eq!(h.pressed(0), ["false", "true"]);
-    assert_eq!(h.groups(0), ["Disliked by Ana"]);
+    assert_eq!(h.summary_text(0), "Disliked by Ana.");
 
     // The pressed choice again clears it.
     h.click(".reaction-dislike");
     h.wait_pressed(0, false, false);
-    assert_eq!(h.count(".reaction-groups"), 0);
+    assert_eq!(h.count(".reaction-summary"), 0);
     h.goto_page("/2026-10-26");
     h.expand_meal(0);
     assert_eq!(h.pressed(0), ["false", "false"]);
-    assert_eq!(h.count(".reaction-group"), 0);
+    assert_eq!(h.count(".reaction-summary"), 0);
 }
 
 /// The same by keyboard: Tab reaches Like then Dislike, Enter and Space act, focus stays on the button.
@@ -8190,7 +8712,7 @@ fn reactions_set_change_and_clear_with_the_keyboard() {
     h.wait_for("document.activeElement.classList.contains('reaction-dislike')");
     h.press("Enter");
     h.wait_pressed(0, false, false);
-    assert_eq!(h.count(".reaction-group"), 0);
+    assert_eq!(h.count(".reaction-summary"), 0);
 }
 
 /// While a write is pending that member's two buttons for that meal are disabled, and nothing else is.
@@ -8208,30 +8730,32 @@ fn reaction_buttons_are_disabled_while_a_write_is_pending() {
     h.member_ready();
     h.expand_meal(0);
     h.expand_meal(1);
-    assert_eq!(h.count(".reaction-button"), 4);
+    assert_eq!(h.count(".reaction-choice"), 8);
     // A reaction on the lunch is on the lunch only.
-    assert_eq!(h.groups(1), ["Disliked by Ben"]);
-    assert!(h.groups(0).is_empty());
+    assert_eq!(h.summary_text(1), "Disliked by Ben.");
+    assert_eq!(h.summary_text(0), "");
     h.js("window.__hold = true");
     h.tab.find_elements(".reaction-like").unwrap()[0]
         .click()
         .unwrap();
-    h.wait_for("document.querySelector('.reaction-button').disabled");
+    h.wait_for("document.querySelector('.reaction-choice').disabled");
     assert_eq!(h.disabled_buttons(0), [true, true]);
-    assert_eq!(h.disabled_buttons(1), [false, false]);
+    for other in 1..4 {
+        assert_eq!(h.disabled_buttons(other), [false, false], "meal {other}");
+    }
     // Not optimistic: nothing is pressed yet.
     assert_eq!(h.pressed(0), ["false", "false"]);
-    assert!(h.groups(0).is_empty());
+    assert_eq!(h.summary_text(0), "");
 
-    // Another member chosen meanwhile has their own enabled buttons for the same meal.
+    // Another member chosen meanwhile has their own enabled icons for the same meal.
     h.footer_choose("Ben");
-    h.wait_for("document.querySelector('.reaction-member').textContent === 'Ben'");
+    h.wait_group("Ben");
     assert_eq!(h.disabled_buttons(0), [false, false]);
 
     h.js("(window.__hold = false, window.__release())");
-    h.wait_for("document.querySelectorAll('.meal')[0].querySelector('.reaction-group') !== null");
-    // The answer applies to Ana, the pair it was sent for; Ben's controls are untouched.
-    assert_eq!(h.groups(0), ["Liked by Ana"]);
+    h.wait_for("document.querySelectorAll('.meal')[0].querySelector('.reaction-summary') !== null");
+    // The answer applies to Ana, the pair it was sent for; Ben's icons are untouched.
+    assert_eq!(h.summary_text(0), "Liked by Ana.");
     assert_eq!(h.pressed(0), ["false", "false"]);
     assert_eq!(h.disabled_buttons(0), [false, false]);
     h.footer_choose("Ana");
@@ -8264,27 +8788,44 @@ fn a_failed_reaction_write_keeps_the_confirmed_state() {
     h.click(".reaction-dislike");
     h.wait_for("document.querySelector('.reaction-status').textContent !== ''");
     assert_eq!(h.reaction_status(), "Couldn't save. Try again.");
-    assert_eq!(h.count(".reaction-status p.notice"), 1);
+    assert_eq!(h.count(".reaction-message"), 1);
+    assert_eq!(h.count(".reaction-status .reaction-message"), 1);
+    assert_eq!(h.count(".notice"), 0);
     h.wait_pressed(0, true, false);
-    assert_eq!(h.groups(0), ["Liked by Ana"]);
+    assert_eq!(h.summary_text(0), "Liked by Ana.");
+    // Focus is back on the icon once it re-enables.
+    h.wait_for("document.activeElement.classList.contains('reaction-dislike')");
+    // The message sits space-2 (8px) under the name.
+    assert_eq!(
+        h.js(
+            "(() => { const t = document.querySelector('.meal-toggle').getBoundingClientRect(); \
+              const m = document.querySelector('.reaction-message').getBoundingClientRect(); \
+              return Math.abs(m.top - t.bottom - 8) <= 0.5; })()"
+        ),
+        true
+    );
 
     h.js("window.__fail = false");
     h.click(".reaction-dislike");
     h.wait_pressed(0, false, true);
     assert_eq!(h.reaction_status(), "");
-    assert_eq!(h.groups(0), ["Disliked by Ana"]);
+    assert_eq!(h.count(".reaction-message"), 0);
+    assert_eq!(h.summary_text(0), "Disliked by Ana.");
 }
 
-/// A household without members shows no reaction block at all.
+/// A household without members shows no reaction block at all, closed or open.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn no_members_means_no_reaction_block() {
     let h = Opts::new().mcp().path("/2026-10-26").launch();
     h.member_ready();
+    let none = "document.querySelectorAll('.reactions, .reaction-icons, .reaction-status, .reaction-summary, [class*=reaction]').length";
+    assert_eq!(h.count(".meal"), 4);
+    assert_eq!(h.js(none), 0);
     h.expand_meal(0);
     h.expand_meal(1);
     assert_eq!(h.count(".meal-details"), 2);
-    assert_eq!(h.count(".reactions, [class*=reaction]"), 0);
+    assert_eq!(h.js(none), 0);
     assert_eq!(
         h.js("document.body.textContent.includes('to react') || document.body.textContent.includes('Liked by')"),
         false
@@ -8298,19 +8839,24 @@ fn reaction_controls_have_accessible_names_and_state() {
     let h = Harness::reactions_page(&reaction_row(BREAKFAST, ANA, "dislike"), Some(ANA));
     assert_eq!(
         h.js(
-            "(() => { const g = document.querySelector('.reaction-controls'); \
+            "(() => { const g = document.querySelector('.reaction-icons'); \
               return [g.getAttribute('role'), g.getAttribute('aria-label')]; })()"
         ),
         serde_json::json!(["group", "Reaction for Ana"])
     );
     assert_eq!(
-        h.js("[...document.querySelectorAll('.reaction-button')].map(b => [b.tagName, b.type, b.getAttribute('aria-label'), b.textContent, b.getAttribute('aria-pressed')])"),
+        h.js("[...document.querySelector('.meal').querySelectorAll('.reaction-choice')].map(b => [b.tagName, b.type, b.getAttribute('aria-label'), b.textContent.trim(), b.getAttribute('aria-pressed')])"),
         serde_json::json!([
-            ["BUTTON", "button", "Like for Ana", "Like", "false"],
-            ["BUTTON", "button", "Dislike for Ana", "Dislike", "true"]
+            ["BUTTON", "button", "Like for Ana", "", "false"],
+            ["BUTTON", "button", "Dislike for Ana", "", "true"]
         ])
     );
-    assert_eq!(h.text(".reaction-member"), "Ana");
+    // The member's name is not shown, and the glyph is hidden from assistive technology.
+    assert_eq!(h.count(".reaction-member"), 0);
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.reaction-glyph')].every(s => s.getAttribute('aria-hidden') === 'true' && s.getAttribute('focusable') === 'false')"),
+        true
+    );
     // Source order is Like, then Dislike.
     assert_eq!(
         h.js("document.querySelector('.reaction-like').compareDocumentPosition(document.querySelector('.reaction-dislike')) & Node.DOCUMENT_POSITION_FOLLOWING"),
@@ -8318,7 +8864,74 @@ fn reaction_controls_have_accessible_names_and_state() {
     );
 }
 
-/// Touch targets are at least 40px, and the block wraps inside the column at 320px with an 80-character name.
+/// AC8: the toggle is a button named by the meal, described by the type and the kcal, with `aria-expanded`.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn meal_toggle_name_and_description() {
+    use headless_chrome::protocol::cdp::Accessibility::GetPartialAXTree;
+    let h = Opts::new()
+        .mcp()
+        .sql(&members_sql())
+        .path("/2026-10-26")
+        .launch();
+    h.member_ready();
+    let meal_name = h.text(".meal-toggle");
+    let el = h.tab.find_element(".meal-toggle").unwrap();
+    let tree = h
+        .tab
+        .call_method(GetPartialAXTree {
+            node_id: None,
+            backend_node_id: Some(el.backend_node_id),
+            object_id: None,
+            fetch_relatives: Some(false),
+        })
+        .unwrap();
+    let node = &tree.nodes[0];
+    let value = |v: &Option<headless_chrome::protocol::cdp::Accessibility::AXValue>| {
+        serde_json::to_value(v.as_ref().unwrap().value.as_ref().unwrap()).unwrap()
+    };
+    assert_eq!(value(&node.role), "button");
+    assert_eq!(value(&node.name), meal_name.as_str());
+    let description = value(&node.description);
+    let description = description.as_str().unwrap();
+    assert!(
+        description.to_lowercase().contains("breakfast"),
+        "{description}"
+    );
+    assert!(description.contains("kcal"), "{description}");
+    let properties = serde_json::to_value(node.properties.as_ref().unwrap()).unwrap();
+    assert!(
+        properties
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "expanded"),
+        "{properties}"
+    );
+    assert_eq!(
+        h.js("document.querySelector('.meal-toggle').getAttribute('aria-describedby')"),
+        format!("meal-{BREAKFAST}-meta meal-{BREAKFAST}-kcal")
+    );
+    // The toggle's only content is the name.
+    assert_eq!(
+        h.js("document.querySelector('.meal-toggle').children.length"),
+        0
+    );
+}
+
+/// An 80-character meal name made of letters and spaces.
+fn long_meal_name() -> String {
+    let name: String = "Slow roasted tomato soup with white beans and basil "
+        .repeat(2)
+        .chars()
+        .take(80)
+        .collect();
+    assert_eq!(name.chars().count(), 80);
+    name
+}
+
+/// AC12 and AC14: at 320px each icon is at least 44px square, the icons are 8px apart, nothing overflows
+/// the page, and an 80-character meal name wraps in the left column with the icons beside its first line.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn reactions_fit_320px_with_touch_targets() {
@@ -8329,114 +8942,739 @@ fn reactions_fit_320px_with_touch_targets() {
         .sql(&(members_with_long_sql() + &sql))
         .path("/2026-10-26")
         .launch();
+    h.exec(&format!(
+        "UPDATE meals SET name = '{}' WHERE id = '{BREAKFAST}';",
+        long_meal_name()
+    ));
     let check = |what: &str| {
         for t in [LIGHT, DARK] {
             h.use_theme(&t);
+            let what = format!("{what} {}", t.scheme);
             assert_eq!(
                 h.js("document.documentElement.scrollWidth <= window.innerWidth"),
                 true,
-                "{what} {}",
-                t.scheme
+                "{what} overflow"
             );
             assert_eq!(
-                h.js("(() => { const m = document.querySelector('.meal-details').getBoundingClientRect(); \
-                      return [...document.querySelectorAll('.reactions *')].every(e => { \
-                        const r = e.getBoundingClientRect(); return r.left >= m.left - 0.5 && r.right <= m.right + 0.5; }); })()"),
+                h.js("[...document.querySelectorAll('.reaction-choice')].every(b => { \
+                        const r = b.getBoundingClientRect(); return r.height >= 44 && r.width >= 44; })"),
                 true,
-                "{what} {}",
-                t.scheme
+                "{what} touch targets"
             );
             assert_eq!(
-                h.js("[...document.querySelectorAll('.reaction-button')].every(b => { \
-                        const r = b.getBoundingClientRect(); return r.height >= 40 && r.width >= 40; }) \
-                      && [...document.querySelectorAll('.reaction-prompt')].every(b => b.getBoundingClientRect().height >= 40)"),
+                h.js("[...document.querySelectorAll('.reaction-icons')].every(g => { \
+                        const [a, b] = g.querySelectorAll('.reaction-choice'); \
+                        return Math.abs(b.getBoundingClientRect().left - a.getBoundingClientRect().right - 8) <= 0.5; })"),
                 true,
-                "{what} {}",
-                t.scheme
+                "{what} gap"
+            );
+            // The long name wraps inside the left column, and the icons sit beside its first line.
+            assert_eq!(
+                h.js("(() => { const t = document.querySelector('.meal-toggle').getBoundingClientRect(); \
+                      const g = document.querySelector('.reaction-icons').getBoundingClientRect(); \
+                      const open = document.querySelector('.meal').classList.contains('is-open'); \
+                      return t.right <= g.left + 0.5 && (open ? t.height >= 2 * 23 - 0.5 : t.height <= 23.5); })()"),
+                true,
+                "{what} name column"
+            );
+            assert_eq!(
+                h.js("(() => { const t = document.querySelector('.meal-toggle').getBoundingClientRect(); \
+                      const c = document.querySelector('.reaction-like').getBoundingClientRect(); \
+                      const mid = (c.top + c.bottom) / 2; \
+                      return mid >= t.top && mid <= t.top + 23 + 12; })()"),
+                true,
+                "{what} icons on the first line"
             );
         }
     };
     h.reload_as(None, "/2026-10-26");
-    h.expand_meal(0);
-    assert_eq!(h.count(".reaction-prompt"), 1);
-    check("prompt");
+    assert_eq!(h.count(".reaction-choice"), 8);
+    check("no member");
     h.reload_as(Some(LONG_ID), "/2026-10-26");
     h.expand_meal(0);
-    assert_eq!(h.count(".reaction-button"), 2);
-    assert_eq!(h.count(".reaction-group"), 2);
-    check("long name selected");
+    assert_eq!(h.pressed(0), ["true", "false"]);
+    check("long name chosen");
 }
 
-/// The collapsed row is the same with and without members and reactions, and holds no reaction block.
+/// AC14: the icons, the failure message and the summary use the design system's tokens in both themes.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
-fn the_collapsed_meal_row_is_unchanged_by_reactions() {
-    let toggles = "[...document.querySelectorAll('.meal-toggle')].map(b => [b.outerHTML, b.getBoundingClientRect().height])";
-    let bare = Opts::new().mcp().path("/2026-10-26").launch();
-    bare.member_ready();
-    let without = bare.js(toggles);
-    assert_eq!(without.as_array().unwrap().len(), 4);
-
-    let sql = reaction_row(BREAKFAST, ANA, "like") + &reaction_row(BREAKFAST, BEN, "dislike");
-    let h = Opts::new()
-        .mcp()
-        .sql(&(members_sql() + &sql))
-        .path("/2026-10-26")
-        .launch();
-    h.reload_as(Some(ANA), "/2026-10-26");
-    assert_eq!(h.js(toggles), without);
-    assert_eq!(h.count(".reactions"), 0);
+fn reaction_tokens_apply_in_light_and_dark() {
+    let h = day_with(
+        &(members_sql() + &reaction_row(BREAKFAST, ANA, "like")),
+        1280,
+        Some(ANA),
+        &[HOLD_REACTION, FAIL_REACTION],
+    );
     h.expand_meal(0);
-    assert_eq!(h.count(".reactions"), 1);
-    // Collapsing removes it and loses nothing: reopening shows the same state.
-    h.js("document.querySelectorAll('.meal-toggle')[0].click()");
-    h.wait_for("document.querySelector('.reactions') === null");
-    h.js("document.querySelectorAll('.meal-toggle')[0].click()");
-    h.wait_for("document.querySelector('.reactions') !== null");
-    assert_eq!(h.groups(0), ["Liked by Ana", "Disliked by Ben"]);
-}
-
-/// Screenshots: the open breakfast with both groups and Ana selected (375 and 1280 px), then the prompt and
-/// the failure notice at 375 px, in light and dark.
-#[test]
-#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
-fn visual_capture_023() {
-    for width in [375, 1280] {
-        let sql = reaction_row(BREAKFAST, ANA, "like")
-            + &reaction_row(BREAKFAST, LONG_ID, "like")
-            + &reaction_row(BREAKFAST, BEN, "dislike");
-        let h = Opts::new()
-            .mcp()
-            .width(width)
-            .sql(&(members_with_long_sql() + &sql))
-            .path("/2026-10-26")
-            .launch();
-        h.add_init_script(FAIL_REACTION);
-        h.reload_as(Some(ANA), "/2026-10-26");
-        h.expand_meal(0);
-        assert_eq!(h.groups(0).len(), 2);
-        for t in [LIGHT, DARK] {
-            h.use_theme(&t);
-            h.capture(width, &format!("reactions-selected-{}", t.scheme));
+    for t in [LIGHT, DARK] {
+        h.use_theme(&t);
+        let s = t.scheme;
+        let color = |sel: &str| h.styles(sel, &["color"])[0].clone();
+        let fill = |sel: &str| h.styles(&format!("{sel} .reaction-glyph"), &["fill"])[0].clone();
+        // Rest: ink-muted and an outline; pressed: ink and filled.
+        assert_eq!(color(".reaction-dislike"), t.rgb("ink-muted"), "{s} rest");
+        assert_eq!(fill(".reaction-dislike"), "none", "{s} rest fill");
+        assert_eq!(color(".reaction-like"), t.rgb("ink"), "{s} pressed");
+        assert_eq!(fill(".reaction-like"), t.rgb("ink"), "{s} pressed fill");
+        let glyph = h.styles(
+            ".reaction-glyph",
+            &["strokeWidth", "strokeLinejoin", "width", "height"],
+        );
+        assert_eq!(glyph, ["1.5px", "round", "20px", "20px"], "{s} glyph");
+        // The summary is small, ink-muted text.
+        assert_eq!(
+            h.styles(".reaction-summary", &["color", "fontSize"]),
+            [t.rgb("ink-muted"), "14px".to_string()],
+            "{s} summary"
+        );
+        // Hover: ink.
+        h.tab
+            .find_element(".reaction-dislike")
+            .unwrap()
+            .move_mouse_over()
+            .unwrap();
+        h.wait_for(&format!(
+            "getComputedStyle(document.querySelector('.reaction-dislike')).color === '{}'",
+            t.rgb("ink")
+        ));
+        {
+            use headless_chrome::browser::tab::point::Point;
+            h.tab.move_mouse_to_point(Point { x: 2.0, y: 2.0 }).unwrap();
         }
-        if width != 375 {
-            continue;
-        }
+        // Pending: the unpressed icon is ink-faint, the pressed one stays ink.
+        h.js("window.__hold = true");
+        h.click(".reaction-dislike");
+        h.wait_for("document.querySelector('.reaction-dislike').disabled");
+        assert_eq!(
+            color(".reaction-dislike"),
+            t.rgb("ink-faint"),
+            "{s} disabled"
+        );
+        assert_eq!(
+            color(".reaction-like"),
+            t.rgb("ink"),
+            "{s} pressed disabled"
+        );
+        assert_eq!(
+            fill(".reaction-like"),
+            t.rgb("ink"),
+            "{s} pressed disabled fill"
+        );
+        h.js("(window.__hold = false, window.__release())");
+        h.wait_pressed(0, false, true);
+        // Failure: the message is small and ink-muted.
         h.js("window.__fail = true");
         h.click(".reaction-like");
-        h.wait_for("document.querySelector('.reaction-status').textContent !== ''");
-        for t in [LIGHT, DARK] {
-            h.use_theme(&t);
-            h.capture(width, &format!("reactions-failed-{}", t.scheme));
-        }
-        h.reload_as(None, "/2026-10-26");
-        h.expand_meal(0);
-        assert_eq!(h.count(".reaction-prompt"), 1);
-        for t in [LIGHT, DARK] {
-            h.use_theme(&t);
-            h.capture(width, &format!("reactions-prompt-{}", t.scheme));
-        }
+        h.wait_for("document.querySelector('.reaction-message') !== null");
+        assert_eq!(
+            h.styles(".reaction-message", &["color", "fontSize", "lineHeight"]),
+            [t.rgb("ink-muted"), "14px".to_string(), "20px".to_string()],
+            "{s} message"
+        );
+        h.js("window.__fail = false");
+        h.click(".reaction-like");
+        h.wait_pressed(0, true, false);
+        assert_eq!(h.count(".reaction-message"), 0);
     }
+}
+
+/// A day page for `member` (or nobody) with the scripts running before the page's own, the meals closed.
+fn day_with(sql: &str, width: u32, member: Option<&str>, scripts: &[&str]) -> Harness {
+    let h = Opts::new()
+        .mcp()
+        .width(width)
+        .sql(sql)
+        .path("/2026-10-26")
+        .launch();
+    for script in scripts {
+        h.add_init_script(script);
+    }
+    h.reload_as(member, "/2026-10-26");
+    h
+}
+
+/// The centre of a box from `box_of`.
+fn centre(b: [f64; 4]) -> (f64, f64) {
+    ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
+}
+
+/// AC1: with members every row shows two icons, closed and open.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn row_icons_show_closed_and_open() {
+    let h = day_with(&members_sql(), 1280, Some(ANA), &[]);
+    let every_row = "[...document.querySelectorAll('.meal')].every(m => \
+        m.querySelectorAll('.reaction-icons').length === 1 \
+        && m.querySelectorAll('.reaction-icons .reaction-choice').length === 2 \
+        && m.querySelector('.meal-head').contains(m.querySelector('.reaction-icons')))";
+    assert_eq!(h.count(".meal"), 4);
+    assert_eq!(h.js(every_row), true, "closed");
+    assert_eq!(h.count(".meal-details"), 0);
+    h.expand_all(".meal-toggle");
+    assert_eq!(h.count(".meal-details"), 4);
+    assert_eq!(h.js(every_row), true, "open");
+    assert_eq!(h.count(".reaction-choice"), 8);
+}
+
+/// AC2: choosing an icon rates the meal and never opens or closes it.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn choosing_an_icon_never_toggles_the_meal() {
+    let h = day_with(&members_sql(), 1280, Some(ANA), &[]);
+    assert_eq!(h.meal_expanded(0), "false");
+    let (x, y) = centre(h.box_of("document.querySelectorAll('.reaction-like')[0]"));
+    h.click_xy(x, y);
+    h.wait_pressed(0, true, false);
+    assert_eq!(h.meal_expanded(0), "false");
+    assert_eq!(h.count(".meal-details"), 0);
+
+    h.expand_meal(0);
+    let (x, y) = centre(h.box_of("document.querySelectorAll('.reaction-dislike')[0]"));
+    h.click_xy(x, y);
+    h.wait_pressed(0, false, true);
+    assert_eq!(h.meal_expanded(0), "true");
+    assert_eq!(h.count(".meal-details"), 1);
+}
+
+/// AC3: a real click anywhere else on the row toggles the meal; Enter and Space on the toggle do too.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn the_rest_of_the_row_toggles() {
+    let h = day_with(&members_sql(), 1280, Some(ANA), &[]);
+    let meal = "document.querySelectorAll('.meal')[0]";
+    // The breakfast has a badge; its row-1 empty spot lies between the label line's last element and the kcal.
+    assert_eq!(
+        h.js(&format!("{meal}.querySelectorAll('.badge').length")),
+        1
+    );
+    let mut open = false;
+    for target in [
+        ".meal-type",
+        ".badge",
+        ".meal-toggle",
+        ".meal-kcal",
+        ".meal-indicator",
+        "EMPTY",
+    ] {
+        let (x, y) = if target == "EMPTY" {
+            let last = h.box_of(&format!("{meal}.querySelector('.badge')"));
+            let kcal = h.box_of(&format!("{meal}.querySelector('.meal-kcal')"));
+            assert!(last[2] + 8.0 < kcal[0], "there is room between them");
+            ((last[2] + kcal[0]) / 2.0, (last[1] + last[3]) / 2.0)
+        } else {
+            centre(h.box_of(&format!("{meal}.querySelector('{target}')")))
+        };
+        // The point hits the toggle (its ::after covers the row).
+        assert_eq!(
+            h.js(&format!(
+                "document.elementFromPoint({x}, {y}) === {meal}.querySelector('.meal-toggle')"
+            )),
+            true,
+            "{target} hit"
+        );
+        h.click_xy(x, y);
+        open = !open;
+        h.wait_for(&format!(
+            "{meal}.querySelector('.meal-toggle').getAttribute('aria-expanded') === '{open}'"
+        ));
+    }
+    // Keyboard: Enter and Space on the focused toggle.
+    h.js(&format!("{meal}.querySelector('.meal-toggle').focus()"));
+    h.press("Enter");
+    open = !open;
+    h.wait_for(&format!(
+        "{meal}.querySelector('.meal-toggle').getAttribute('aria-expanded') === '{open}'"
+    ));
+    h.press(" ");
+    open = !open;
+    h.wait_for(&format!(
+        "{meal}.querySelector('.meal-toggle').getAttribute('aria-expanded') === '{open}'"
+    ));
+}
+
+/// AC4: the gap between the icons and the apron to the left of the heart take clicks and do nothing.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn the_gap_and_apron_are_inert() {
+    let h = day_with(&members_sql(), 1280, Some(ANA), &[COUNT_REACTION_WRITES]);
+    let heart = h.box_of("document.querySelectorAll('.reaction-like')[0]");
+    let thumb = h.box_of("document.querySelectorAll('.reaction-dislike')[0]");
+    let y = (heart[1] + heart[3]) / 2.0;
+    for (what, x) in [
+        ("gap", (heart[2] + thumb[0]) / 2.0),
+        ("apron", heart[0] - 4.0),
+    ] {
+        assert_eq!(
+            h.js(&format!(
+                "document.elementFromPoint({x}, {y}).classList.contains('reaction-icons')"
+            )),
+            true,
+            "{what} hit"
+        );
+        h.click_xy(x, y);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(h.meal_expanded(0), "false", "{what}");
+        assert_eq!(h.pressed(0), ["false", "false"], "{what}");
+        assert_eq!(h.reaction_writes(), 0, "{what}");
+    }
+    assert_eq!(h.count(".meal-details"), 0);
+}
+
+/// AC7: with nobody chosen the icons are named Like and Dislike, carry no `aria-pressed` and are never filled.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_icons_without_a_member() {
+    let h = day_with(
+        &(members_sql() + &reaction_row(BREAKFAST, BEN, "like")),
+        1280,
+        None,
+        &[],
+    );
+    h.expand_meal(0);
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.meal')[0].querySelectorAll('.reaction-choice')].map(b => \
+              [b.getAttribute('aria-label'), b.hasAttribute('aria-pressed'), b.disabled])"),
+        serde_json::json!([["Like", false, false], ["Dislike", false, false]])
+    );
+    assert_eq!(
+        h.js("document.querySelector('.reaction-icons').getAttribute('aria-label')"),
+        "Reaction"
+    );
+    for t in [LIGHT, DARK] {
+        h.use_theme(&t);
+        assert_eq!(
+            h.js("[...document.querySelectorAll('.reaction-glyph')].every(g => getComputedStyle(g).fill === 'none')"),
+            true,
+            "{}",
+            t.scheme
+        );
+    }
+    // Choosing never writes: it moves focus to the selector.
+    assert_eq!(h.summary_text(0), "Liked by Ben.");
+    for path in ["/2026-10-26", "/profile"] {
+        h.goto_page(path);
+        h.member_ready();
+        assert_eq!(
+            h.js("document.body.textContent.includes('Choose who you are to react.')"),
+            false,
+            "{path}"
+        );
+    }
+}
+
+/// AC9: the summary sentence's wording, its place at the end of the open meal, and that it follows writes.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_summary_wording() {
+    let h = day_with(&members_three_sql(), 1280, None, &[]);
+    let set = |rows: &[(&str, &str)]| {
+        let mut sql = "DELETE FROM meal_reactions;\n".to_string();
+        for (member, value) in rows {
+            sql += &reaction_row(BREAKFAST, member, value);
+        }
+        h.exec(&sql);
+        h.goto_page("/2026-10-26");
+        h.member_ready();
+        h.expand_meal(0);
+    };
+    set(&[]);
+    assert_eq!(h.count(".reaction-summary"), 0);
+    for (side, label) in [("like", "Liked by"), ("dislike", "Disliked by")] {
+        set(&[(ANA, side)]);
+        assert_eq!(h.summary_text(0), format!("{label} Ana."));
+        set(&[(BEN, side), (ANA, side)]);
+        assert_eq!(h.summary_text(0), format!("{label} Ana and Ben."));
+        set(&[(CHIARA, side), (BEN, side), (ANA, side)]);
+        assert_eq!(h.summary_text(0), format!("{label} Ana, Ben and Chiara."));
+    }
+    set(&[(CHIARA, "dislike"), (BEN, "like"), (ANA, "like")]);
+    assert_eq!(
+        h.summary_text(0),
+        "Liked by Ana and Ben. Disliked by Chiara."
+    );
+    // Plain text, the open body's last child, 16px below the tip.
+    assert_eq!(
+        h.js("(() => { const d = document.querySelector('.meal-details'); const p = d.lastElementChild; \
+              const tip = d.querySelector('.tip').getBoundingClientRect(); \
+              return [p.classList.contains('reaction-summary'), p.tagName, p.children.length, \
+                      Math.abs(p.getBoundingClientRect().top - tip.bottom - 16) <= 0.5]; })()"),
+        serde_json::json!([true, "P", 0, true])
+    );
+
+    // It follows a confirmed write without a reload.
+    set(&[]);
+    h.reload_as(Some(ANA), "/2026-10-26");
+    h.expand_meal(0);
+    assert_eq!(h.count(".reaction-summary"), 0);
+    h.click(".reaction-like");
+    h.wait_for("document.querySelector('.reaction-summary') !== null");
+    assert_eq!(h.summary_text(0), "Liked by Ana.");
+    h.click(".reaction-dislike");
+    h.wait_for("document.querySelector('.reaction-summary').textContent === 'Disliked by Ana.'");
+}
+
+/// AC10: a closed row is the same height with and without members, and the icon boxes stay inside it.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn the_row_height_does_not_change_with_members() {
+    // The whole closed row, and the name's own height, so a name that wraps differently fails too.
+    let heights = "[...document.querySelectorAll('.meal-head')].flatMap(e => \
+        [e.getBoundingClientRect().height, e.querySelector('.meal-toggle').getBoundingClientRect().height])";
+    for width in [320, 375, 1280] {
+        let bare = Opts::new().mcp().width(width).path("/2026-10-26").launch();
+        bare.member_ready();
+        let without: Vec<f64> = serde_json::from_value(bare.js(heights)).unwrap();
+        assert_eq!(without.len(), 8);
+        assert_eq!(bare.count(".reaction-choice"), 0);
+
+        let h = day_with(&members_sql(), width, Some(ANA), &[]);
+        let with: Vec<f64> = serde_json::from_value(h.js(heights)).unwrap();
+        assert_eq!(with.len(), 8);
+        // Every closed row is as tall as every other, with and without members.
+        for v in [&without, &with] {
+            for pair in v.chunks(2) {
+                assert!(
+                    (pair[0] - v[0]).abs() <= 0.5 && (pair[1] - 23.0).abs() <= 0.5,
+                    "{width}: {v:?}"
+                );
+            }
+        }
+        for (a, b) in without.iter().zip(&with) {
+            assert!((a - b).abs() <= 0.5, "{width}: {without:?} vs {with:?}");
+        }
+        assert_eq!(
+            h.js("[...document.querySelectorAll('.reaction-choice')].every(c => { \
+                    const r = c.getBoundingClientRect(); const m = c.closest('.meal-head').getBoundingClientRect(); \
+                    return r.top >= m.top - 0.5 && r.bottom <= m.bottom + 0.5; })"),
+            true,
+            "{width} inside the row"
+        );
+    }
+}
+
+/// Closed rows keep the label line and the name on one line each, with ellipses; open rows wrap.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn closed_rows_keep_one_line_and_open_rows_wrap() {
+    let h = day_with(&members_sql(), 320, Some(ANA), &[]);
+    let name = long_meal_name();
+    h.exec(&format!(
+        "UPDATE meals SET name = '{name}' WHERE id = '{BREAKFAST}';"
+    ));
+    h.reload_as(Some(ANA), "/2026-10-26");
+    h.use_theme(&LIGHT);
+    let meal = |i: usize| format!("document.querySelectorAll('.meal')[{i}]");
+    let toggle = |i: usize| format!("{}.querySelector('.meal-toggle')", meal(i));
+    let meta = |i: usize| format!("{}.querySelector('.meal-meta')", meal(i));
+    // Closed.
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.meal-toggle')].every(t => Math.abs(t.getBoundingClientRect().height - 23) <= 0.5)"),
+        true
+    );
+    assert_eq!(
+        h.js(&format!(
+            "(() => {{ const t = {}; const s = getComputedStyle(t); \
+             return [t.scrollWidth > t.clientWidth, s.textOverflow, s.whiteSpace]; }})()",
+            toggle(0)
+        )),
+        serde_json::json!([true, "ellipsis", "nowrap"])
+    );
+    assert_eq!(h.js(&format!("{}.textContent", toggle(0))), name.as_str());
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.meal-meta')].every(m => { \
+                const mids = [...m.children].map(c => { const r = c.getBoundingClientRect(); return (r.top + r.bottom) / 2; }); \
+                return mids.every(t => Math.abs(t - mids[0]) <= 0.5); })"),
+        true,
+        "one label line"
+    );
+    assert_eq!(
+        h.js(&format!(
+            "[...{}.querySelectorAll('.badge')].some(b => b.scrollWidth > b.clientWidth \
+               && getComputedStyle(b).textOverflow === 'ellipsis')",
+            meta(1)
+        )),
+        true,
+        "lunch badge is cut"
+    );
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.meal-indicator, .meal-type')].every(e => e.scrollWidth <= e.clientWidth)"),
+        true
+    );
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.meal')].every(m => \
+                m.querySelector('.meal-meta').getBoundingClientRect().right \
+                <= m.querySelector('.meal-kcal').getBoundingClientRect().left - 12 + 0.5)"),
+        true,
+        "label line stays left of the kcal"
+    );
+    assert_eq!(
+        h.js("document.documentElement.scrollWidth <= window.innerWidth"),
+        true
+    );
+    // Real clicks: the closed name, and the cut part of lunch's label line.
+    let (x, y) = centre(h.box_of(&toggle(0)));
+    assert_eq!(
+        h.js(&format!(
+            "document.elementFromPoint({x}, {y}) === {}",
+            toggle(0)
+        )),
+        true
+    );
+    h.click_xy(x, y);
+    h.wait_for(&format!(
+        "{}.getAttribute('aria-expanded') === 'true'",
+        toggle(0)
+    ));
+    h.click_xy(x, y);
+    h.wait_for(&format!(
+        "{}.getAttribute('aria-expanded') === 'false'",
+        toggle(0)
+    ));
+    let badges = h.box_of(&format!("{}.querySelector('.badge:last-child')", meta(1)));
+    let (x, y) = ((badges[0] + badges[2]) / 2.0, (badges[1] + badges[3]) / 2.0);
+    assert_eq!(
+        h.js(&format!(
+            "document.elementFromPoint({x}, {y}) === {}",
+            toggle(1)
+        )),
+        true
+    );
+    h.click_xy(x, y);
+    h.wait_for(&format!(
+        "{}.getAttribute('aria-expanded') === 'true'",
+        toggle(1)
+    ));
+    h.click_xy(x, y);
+    h.wait_for(&format!(
+        "{}.getAttribute('aria-expanded') === 'false'",
+        toggle(1)
+    ));
+    // Open: both wrap, nothing is cut.
+    h.expand_meal(0);
+    h.expand_meal(1);
+    assert_eq!(
+        h.js(&format!(
+            "(() => {{ const t = {}; const r = t.getBoundingClientRect(); \
+             return [r.height > 23.5, getComputedStyle(t).whiteSpace !== 'nowrap', t.scrollWidth <= t.clientWidth]; }})()",
+            toggle(0)
+        )),
+        serde_json::json!([true, true, true])
+    );
+    assert_eq!(
+        h.js(&format!(
+            "(() => {{ const m = {}; const tops = new Set([...m.children].map(c => {{ const r = c.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 8); }})); \
+             return [tops.size, [...m.querySelectorAll('.badge')].every(b => b.scrollWidth <= b.clientWidth)]; }})()",
+            meta(1)
+        )),
+        serde_json::json!([2, true])
+    );
+    // Closing returns them to one line.
+    for i in [0, 1] {
+        h.js(&format!("{}.click()", toggle(i)));
+    }
+    h.wait_for("document.querySelectorAll('.meal-details').length === 0");
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.meal-toggle')].every(t => Math.abs(t.getBoundingClientRect().height - 23) <= 0.5)"),
+        true
+    );
+}
+
+/// AC11: `+`/`−` leads the label line, and with a mouse the row's name underlines and `+`/`−` turns ink.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn leading_indicator_and_hover() {
+    use headless_chrome::browser::tab::point::Point;
+    let h = day_with(&members_sql(), 1280, Some(ANA), &[]);
+    assert_eq!(h.js("matchMedia('(hover: hover)').matches"), true);
+    // The indicator is the label line's first element child, and nothing follows the kcal and the icons.
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.meal')].every(m => { \
+                const meta = m.querySelector('.meal-meta'); const head = m.querySelector('.meal-head'); \
+                return meta.firstElementChild.classList.contains('meal-indicator') \
+                  && m.querySelectorAll('.meal-indicator').length === 1 \
+                  && [...head.children].map(c => c.className.split(' ')[0]).join() === 'meal-meta,meal-kcal,meal-toggle,reactions'; })"),
+        true
+    );
+    assert_eq!(h.texts(".meal-indicator"), ["+", "+", "+", "+"]);
+    h.expand_meal(0);
+    assert_eq!(
+        h.js("document.querySelector('.meal-indicator').textContent"),
+        "\u{2212}"
+    );
+    // The hover rule exists only inside `@media (hover: hover)`.
+    assert_eq!(
+        h.js("(() => { let top = 0, inside = 0; \
+              for (const sheet of document.styleSheets) for (const r of sheet.cssRules) { \
+                if (r.type === 1 && r.selectorText.includes('.meal-toggle:hover')) top++; \
+                if (r.type === 4 && r.conditionText.includes('hover: hover')) \
+                  for (const q of r.cssRules) if (q.selectorText && q.selectorText.includes('.meal-toggle:hover')) inside++; } \
+              return [top, inside >= 1]; })()"),
+        serde_json::json!([0, true])
+    );
+    let meal = "document.querySelectorAll('.meal')[0]";
+    for t in [LIGHT, DARK] {
+        h.use_theme(&t);
+        let s = t.scheme;
+        let last = h.box_of(&format!("{meal}.querySelector('.badge')"));
+        let kcal = h.box_of(&format!("{meal}.querySelector('.meal-kcal')"));
+        let empty = Point {
+            x: (last[2] + kcal[0]) / 2.0,
+            y: (last[1] + last[3]) / 2.0,
+        };
+        h.tab.move_mouse_to_point(empty).unwrap();
+        h.wait_for("getComputedStyle(document.querySelector('.meal-toggle')).textDecorationLine === 'underline'");
+        assert_eq!(
+            h.styles(
+                ".meal-toggle",
+                &[
+                    "textDecorationLine",
+                    "textDecorationColor",
+                    "textUnderlineOffset",
+                    "textDecorationThickness"
+                ]
+            ),
+            ["underline", &t.rgb("line-strong"), "4px", "1px"],
+            "{s} row hover"
+        );
+        assert_eq!(
+            h.styles(".meal-indicator", &["color"]),
+            [t.rgb("ink")],
+            "{s} indicator"
+        );
+        // Over the heart: no underline, the indicator rests, the heart turns ink.
+        let (x, y) = centre(h.box_of(&format!("{meal}.querySelector('.reaction-like')")));
+        h.tab.move_mouse_to_point(Point { x, y }).unwrap();
+        h.wait_for("getComputedStyle(document.querySelector('.meal-toggle')).textDecorationLine === 'none'");
+        assert_eq!(
+            h.styles(".meal-indicator", &["color"]),
+            [t.rgb("ink-muted")],
+            "{s} indicator at rest"
+        );
+        assert_eq!(
+            h.styles(".reaction-like", &["color"]),
+            [t.rgb("ink")],
+            "{s} heart"
+        );
+        h.tab.move_mouse_to_point(Point { x: 2.0, y: 2.0 }).unwrap();
+    }
+}
+
+/// AC13: none of the old controls render, and no icon shows visible text.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn no_old_reaction_controls() {
+    let h = day_with(
+        &(members_sql() + &reaction_row(BREAKFAST, BEN, "like")),
+        1280,
+        Some(ANA),
+        &[],
+    );
+    let clean = |what: &str| {
+        h.expand_all(".meal-toggle");
+        assert_eq!(
+            h.count(".reaction-groups, .reaction-button, .reaction-prompt"),
+            0,
+            "{what}"
+        );
+        assert_eq!(h.count(".reaction-choice"), 8, "{what}");
+        assert_eq!(
+            h.js("[...document.querySelectorAll('.reaction-choice')].every(b => b.textContent.trim() === '')"),
+            true,
+            "{what}"
+        );
+    };
+    clean("Ana");
+    h.reload_as(None, "/2026-10-26");
+    clean("nobody");
+}
+
+/// Screenshots to `target/visual/027-<state>-<width>-<scheme>.png`: no member, Ana with a like, a pending
+/// write, a failed write and an open meal with a summary at 375 and 1280px, plus 320px with an 80-character name.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn visual_capture_027() {
+    let shoot = |h: &Harness, state: &str, width: u32| {
+        for t in [LIGHT, DARK] {
+            h.use_theme(&t);
+            h.capture_file(&format!("027-{state}-{width}-{}.png", t.scheme));
+        }
+    };
+    let sql = members_three_sql()
+        + &reaction_row(BREAKFAST, ANA, "like")
+        + &reaction_row(BREAKFAST, BEN, "like")
+        + &reaction_row(BREAKFAST, CHIARA, "dislike");
+    for width in [375, 1280] {
+        let h = day_with(&sql, width, None, &[HOLD_REACTION, FAIL_REACTION]);
+        assert_eq!(h.count(".reaction-choice"), 8);
+        shoot(&h, "none", width);
+
+        // An icon with nobody chosen: the viewport after the jump, with the selector, message and outline.
+        emulate_reduced_motion(&h.tab);
+        for t in [LIGHT, DARK] {
+            h.use_theme(&t);
+            h.reload_as(None, "/2026-10-26");
+            h.click(".reaction-like");
+            h.assert_prompted(t.scheme);
+            h.capture_png(&format!("027-prompt-{width}-{}.png", t.scheme), false);
+        }
+        emulate_color_scheme(&h.tab, "light");
+
+        if width == 375 {
+            // Pointing at a closed row: the underline must show under the one-line, clipped name.
+            use headless_chrome::browser::tab::point::Point;
+            h.use_theme(&LIGHT);
+            let b = h.box_of("document.querySelectorAll('.meal-toggle')[0]");
+            h.tab
+                .move_mouse_to_point(Point {
+                    x: b[0] + 40.0,
+                    y: (b[1] + b[3]) / 2.0,
+                })
+                .unwrap();
+            h.wait_for("getComputedStyle(document.querySelector('.meal-toggle')).textDecorationLine === 'underline'");
+            h.capture_file("027-hover-375-light.png");
+            h.tab.move_mouse_to_point(Point { x: 2.0, y: 2.0 }).unwrap();
+        }
+
+        h.reload_as(Some(ANA), "/2026-10-26");
+        h.wait_pressed(0, true, false);
+        shoot(&h, "like", width);
+
+        h.js("window.__hold = true");
+        h.click(".reaction-dislike");
+        h.wait_for("document.querySelector('.reaction-dislike').disabled");
+        shoot(&h, "pending", width);
+        h.js("(window.__hold = false, window.__release())");
+        h.wait_pressed(0, false, true);
+
+        h.js("window.__fail = true");
+        h.click(".reaction-like");
+        h.wait_for("document.querySelector('.reaction-message') !== null");
+        shoot(&h, "failed", width);
+        h.js("window.__fail = false");
+
+        h.exec(&format!(
+            "UPDATE meal_reactions SET value = 'like' WHERE meal_id = '{BREAKFAST}' AND member_id = '{ANA}';"
+        ));
+        h.reload_as(Some(ANA), "/2026-10-26");
+        h.expand_meal(0);
+        assert_eq!(
+            h.summary_text(0),
+            "Liked by Ana and Ben. Disliked by Chiara."
+        );
+        shoot(&h, "summary", width);
+    }
+
+    let h = day_with(&sql, 320, Some(ANA), &[]);
+    h.exec(&format!(
+        "UPDATE meals SET name = '{}' WHERE id = '{BREAKFAST}';",
+        long_meal_name()
+    ));
+    h.reload_as(Some(ANA), "/2026-10-26");
+    shoot(&h, "long", 320);
+    h.expand_meal(0);
+    h.expand_meal(1);
+    shoot(&h, "long-open", 320);
 }
 
 // ---- Feature 25: quiet member selector ---------------------------------------------------------
@@ -8656,6 +9894,15 @@ fn quiet_member_focus_moves() {
         .path("/2026-10-28")
         .launch();
     h.member_ready();
+    // With nobody chosen, a reaction icon on a day's first meal focuses the first name
+    // (the 28th has no meals, so this step runs on the 26th).
+    h.goto_page("/2026-10-26");
+    h.member_ready();
+    h.click(".reaction-like");
+    h.wait_for("document.activeElement.classList.contains('member-choice')");
+    assert_eq!(h.text(".member-choice:focus"), "Ana");
+    h.goto_page("/2026-10-28");
+    h.member_ready();
     // Cancel closes the form, clears the field, and focuses "Introduce yourself".
     h.type_member_name("Dara");
     h.click(".member-cancel");
@@ -8734,18 +9981,14 @@ fn quiet_member_renders_no_buttons() {
         assert_eq!(h.count(".member .button, .member .text-field"), 0, "{what}");
         assert_eq!(
             h.js("(() => { const t = document.body.textContent; \
-                  return t.replaceAll('Choose who you are to react.', '').includes('Choose who you are') \
-                    || t.includes('Add and choose'); })()"),
+                  return t.includes('Choose who you are') || t.includes('Add and choose'); })()"),
             false,
             "{what}"
         );
     };
-    // A page with an open meal and nobody chosen keeps its prompt.
+    // A page with an open meal and nobody chosen: two outline icons, no prompt text.
     let h = Harness::reactions_page("", None);
-    assert_eq!(
-        h.texts(".reaction-prompt"),
-        ["Choose who you are to react."]
-    );
+    assert_eq!(h.texts(".reaction-choice"), [""; 8]);
     clean(&h, "unselected");
     h.click(".member-introduce");
     h.wait_for("document.activeElement === document.getElementById('member-name')");

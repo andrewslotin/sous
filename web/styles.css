@@ -202,18 +202,33 @@ a.day-step[href]:hover { background: var(--ink); color: var(--surface); }
 .meals { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); }
 .meal { border-top: 1px solid var(--line); }
 .meal.is-open { border-top-color: var(--ink); }
-.meal-toggle {
-  display: block; width: 100%; padding: var(--space-4) 0; border: 0; background: none; cursor: pointer;
-  text-align: left; font: inherit; color: inherit;
+/* The row is a grid; the name is the toggle and its ::after covers the row, so only the reaction icons sit above it. */
+.meal-head {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3);
+  padding: var(--space-4) 0;
 }
-.meal-head { display: flex; align-items: flex-start; gap: var(--space-3); }
-.meal-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.meal-meta { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.meal-type { font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted); }
-.meal-name { font-size: 17px; line-height: 23px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.meal-kcal { flex: none; font-family: var(--font-mono); font-size: 13px; line-height: 23px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.meal-meta { grid-column: 1; grid-row: 1; align-self: center; min-width: 0; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+/* A closed row keeps the label line and the name on one line each and cuts them with ellipses; an open row wraps. */
+.meal:not(.is-open) .meal-meta { flex-wrap: nowrap; overflow: hidden; }
+.meal:not(.is-open) .meal-toggle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meal:not(.is-open) .meal-meta .badge { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meal-indicator { flex: none; font-family: var(--font-mono); font-size: 16px; line-height: 14px; color: var(--ink-muted); }
+.meal-toggle {
+  grid-column: 1; grid-row: 2; min-width: 0; margin-top: var(--space-1); padding: 0; border: 0; background: none; cursor: pointer;
+  text-align: left; font-family: var(--font-sans); font-size: 17px; line-height: 23px; font-weight: 600; color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.meal-toggle::after { content: ""; position: absolute; inset: 0; }
+.meal-toggle:focus-visible { outline: none; }
+.meal-toggle:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) {
+  .meal-toggle:hover { text-decoration: underline; text-decoration-color: var(--line-strong); text-decoration-thickness: 1px; text-underline-offset: 4px; }
+  .meal-head:has(> .meal-toggle:hover) .meal-indicator { color: var(--ink); }
+}
+.meal-type { flex: none; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted); }
+.meal-kcal { grid-column: 2; grid-row: 1; align-self: center; justify-self: end; font-family: var(--font-mono); font-size: 13px; line-height: 23px; font-weight: 600; color: var(--ink); white-space: nowrap; }
 .meal-kcal-unit { font-weight: 400; color: var(--ink-muted); }
-.meal-indicator, .shop-indicator, .prep-indicator {
+.shop-indicator, .prep-indicator {
   flex: none; width: 20px; text-align: center; font-family: var(--font-mono); font-size: 18px; line-height: 23px; color: var(--ink-muted);
 }
 .meal-details { padding: var(--space-3) 0 var(--space-4); border-top: 1px solid var(--line); }
@@ -234,34 +249,26 @@ a.day-step[href]:hover { background: var(--ink); color: var(--surface); }
 .tip-label { display: flex; align-items: center; gap: 6px; color: var(--blue); --shape-fill: var(--blue); }
 .tip-label .shape { width: 8px; height: 8px; }
 
-/* Meal reactions: who liked or disliked the meal, then the selected member's two buttons (or a prompt). No primary colour. */
-.reactions { margin-top: var(--space-4); }
-.reactions > * + * { margin-top: var(--space-3); }
-.reaction-status:empty { margin-top: 0; }
-.reaction-groups { display: flex; flex-direction: column; gap: var(--space-1); }
-.reaction-group { margin: 0; font-size: 14px; line-height: 20px; color: var(--ink-muted); }
-.reaction-label {
-  margin-right: var(--space-2);
-  font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-muted);
+/* Meal reactions: the chosen member's heart and thumbs down on the name line, and the summary sentence. No primary colour, no shape. */
+.reactions { display: contents; }
+.reaction-icons {
+  grid-column: 2; grid-row: 2; align-self: start; justify-self: end; display: flex; gap: var(--space-2); width: max-content;
+  position: relative; z-index: 1; padding-left: var(--space-2);
+  margin: calc(var(--space-1) - 10px) -12px -11px calc(-1 * var(--space-2));
 }
-.reaction-names { font-size: 14px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }
-.reaction-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.reaction-member { min-width: 0; font-size: 14px; line-height: 20px; color: var(--ink); overflow-wrap: anywhere; }
-.reaction-button {
-  min-height: 40px; min-width: 40px; padding: 0 var(--space-4);
-  border: 1.5px solid var(--line-strong); border-radius: var(--radius-square); background: var(--surface); cursor: pointer;
-  font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ink);
+.reaction-choice {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: var(--radius-square); background: none; cursor: pointer; color: var(--ink-muted);
 }
-.reaction-button[aria-pressed="true"] { border-color: var(--ink); background: var(--surface-sunken); }
-.reaction-button:hover:not(:disabled) { background: var(--surface-sunken); }
-.reaction-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.reaction-button:disabled { color: var(--ink-faint); cursor: default; }
-.reaction-prompt {
-  display: block; min-height: 40px; max-width: 100%; padding: 0; border: 0; background: none; cursor: pointer; text-align: left;
-  font-family: var(--font-sans); font-size: 14px; line-height: 20px; color: var(--ink-muted);
-  text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px;
-}
-.reaction-prompt:hover { color: var(--ink); text-decoration-color: var(--ink); }
+.reaction-glyph { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.reaction-choice:hover { color: var(--ink); }
+.reaction-choice[aria-pressed="true"] { color: var(--ink); }
+.reaction-choice[aria-pressed="true"] .reaction-glyph { fill: currentColor; }
+.reaction-choice:disabled, .reaction-choice:disabled:hover { color: var(--ink-faint); cursor: default; }
+.reaction-choice[aria-pressed="true"]:disabled { color: var(--ink); }
+.reaction-status { grid-column: 1 / -1; grid-row: 3; min-width: 0; }
+.reaction-message { margin: var(--space-2) 0 0; font-size: 14px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.reaction-summary { margin: var(--space-4) 0 0; font-size: 14px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }
 
 /* The day's tasks: shopping lists and prep sessions, banded cards */
 .tasks { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -403,6 +410,8 @@ a.day-step[href]:hover { background: var(--ink); color: var(--surface); }
 }
 .member-input:focus { outline: none; border-bottom-color: var(--ink); }
 .member-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* A control a reaction icon sent focus to keeps the standard focus outline after a pointer click, until it blurs. */
+.member [data-prompted]:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Read out by assistive technology, not shown. The region is positioned so the absolute child never adds overflow. */
 .member { position: relative; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
