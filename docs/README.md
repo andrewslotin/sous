@@ -33,3 +33,4 @@ Implement features in the order below. Each iteration includes its own verificat
 | 25 | [Quiet member selector](features/025-quiet-member-selector.md) | Done | 22, 23 |
 | 26 | [Day page title](features/026-day-page-title.md) | Done | 13 |
 | 27 | [Rate meals from the row](features/027-rate-meals-from-the-row.md) | Planned | 23, 25 |
+| 28 | [Writes from the address the page loads from](features/028-writes-from-any-address-the-page-loads-from.md) | Planned | 17, 22, 23 |
