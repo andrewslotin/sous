@@ -53,8 +53,13 @@ Configure it with environment variables:
 | `SOUS_ADDR` | `127.0.0.1:3000` | Listen address |
 | `APP_TIMEZONE` | `Europe/Berlin` | Timezone used to work out today and the current week |
 | `RUST_LOG` | unset: errors only (`make` sets `info`) | Log level, e.g. `info` or `sous=debug` |
-| `SOUS_MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,::1` | Comma-separated `Host` values the MCP endpoint accepts |
-| `SOUS_MCP_ALLOWED_ORIGINS` | unset: none | Comma-separated `Origin` values the MCP endpoint accepts; requests with any other `Origin` are rejected |
+| `SOUS_MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,::1` | Comma-separated `Host` values the MCP endpoint and the browser's writes accept |
+| `SOUS_MCP_ALLOWED_ORIGINS` | unset: none | Comma-separated `Origin` values the MCP endpoint and the browser's writes accept; requests with any other `Origin` are rejected |
+
+The two `SOUS_MCP_` variables also apply to the browser's writes: the household page, members and meal reactions.
+While `SOUS_MCP_ALLOWED_HOSTS` is unset, those writes also accept any IP literal `Host`, such as `192.168.1.20:3000`.
+Setting it turns that off. Names other than `localhost`, such as a `.local` name or a reverse proxy's name, must be
+listed. `/mcp` itself does not take the IP literal rule: it accepts only the listed hosts, or the defaults.
 
 ### Pages and API
 
@@ -99,8 +104,26 @@ shopping list?"
 transaction, and it fails with a conflict if the week changed since the assistant read it. `update_profile_section`
 does the same for one profile section.
 
-There is no authentication: keep Sous on the loopback address, or put an authenticated layer in front of it. The
-[MCP guide](docs/mcp.md) covers every tool, the save semantics and worked examples.
+There is no authentication: keep Sous on the loopback address or on a network you trust (see
+[Using Sous on your local network](#using-sous-on-your-local-network)), or put an authenticated layer in front of it.
+The [MCP guide](docs/mcp.md) covers every tool, the save semantics and worked examples.
+
+### Using Sous on your local network
+
+By default `SOUS_ADDR` is `127.0.0.1:3000`, which other machines can't reach. To use Sous from a phone or another
+computer, listen on every interface:
+
+```sh
+SOUS_ADDR=0.0.0.0:3000 make run
+```
+
+The Docker image already listens on `0.0.0.0:3000`; publish the port with `-p 3000:3000`. Then open
+`http://<the machine's LAN address>:3000`, for example `http://192.168.1.20:3000`. The pages and their saves work with
+the IP address as is. A `.local` name or any other name must be added to `SOUS_MCP_ALLOWED_HOSTS` first.
+
+Sous has no login. Anyone who can reach that address can read the plan and change the household page, the members and
+the reactions. Use it only on a network you trust. For `/mcp`, read the warning in the
+[MCP guide](docs/mcp.md#configuration).
 
 ### Adding data
 
@@ -151,8 +174,9 @@ A bind mount replaces the volume's ownership handling, so the host directory mus
 must run the container with a matching `--user`, for example `--user "$(id -u):$(id -g)"`.
 
 Behind a reverse proxy, set `SOUS_MCP_ALLOWED_HOSTS` to the public host name, for example
-`-e SOUS_MCP_ALLOWED_HOSTS=sous.example.com`. Otherwise the MCP endpoint rejects the proxied requests. As elsewhere,
-Sous has no authentication.
+`-e SOUS_MCP_ALLOWED_HOSTS=sous.example.com`. Without the name, the MCP endpoint and the page's saves are refused. To
+keep the LAN address working too, list it beside the name, for example
+`-e SOUS_MCP_ALLOWED_HOSTS=sous.example.com,192.168.1.20`. As elsewhere, Sous has no authentication.
 
 The image has no shell or `sqlite3`, so seed the database from the host. Create it in a directory on the host, stop
 any server using it, and mount that directory:

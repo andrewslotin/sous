@@ -100,6 +100,18 @@ struct Opts {
     path: &'static str,
     /// Serve `/mcp` too (with a writable pool).
     mcp: bool,
+    /// Listen on the machine's non-loopback IPv4 address instead of `127.0.0.1`.
+    lan: Option<std::net::Ipv4Addr>,
+}
+
+/// The machine's outbound IPv4 address, when it has a usable one. The UDP socket sends nothing.
+fn lan_address() -> Option<std::net::Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:80").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
 }
 
 impl Opts {
@@ -111,7 +123,14 @@ impl Opts {
             db: Db::Fixture,
             path: "/2026/44",
             mcp: false,
+            lan: None,
         }
+    }
+
+    /// Serve on `ip`, a non-loopback address of this machine.
+    fn lan(mut self, ip: std::net::Ipv4Addr) -> Self {
+        self.lan = Some(ip);
+        self
     }
 
     fn mcp(mut self) -> Self {
@@ -156,6 +175,7 @@ impl Opts {
             db: mode,
             path,
             mcp,
+            lan,
         } = self;
         let base = rt.block_on(async {
             let pool = if mode == Db::NoTables {
@@ -192,7 +212,8 @@ impl Opts {
                 }
                 pool
             };
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let ip = lan.unwrap_or(std::net::Ipv4Addr::LOCALHOST);
+            let listener = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
             let addr = listener.local_addr().unwrap();
             let app = if mcp {
                 sous::app_with_mcp(
@@ -8119,6 +8140,56 @@ fn reactions_are_per_member_and_persist() {
     h.footer_choose("Ana");
     h.wait_group("Ana");
     assert_eq!(h.pressed(0), ["true", "false"]);
+}
+
+/// Feature 28: a page loaded from the machine's LAN address (an IP literal `Host`) can save its writes.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn writes_work_from_the_lan_address() {
+    let Some(ip) = lan_address() else {
+        println!("skipped: no non-loopback IPv4 address (the integration tests cover the rule)");
+        return;
+    };
+    let h = Opts::new()
+        .mcp()
+        .lan(ip)
+        .sql(&members_sql())
+        .path("/profile")
+        .launch();
+    assert!(
+        h.base.starts_with(&format!("http://{ip}:")),
+        "{} is not the LAN address",
+        h.base
+    );
+    assert_eq!(h.js("location.hostname"), ip.to_string());
+
+    // The household page saves a section.
+    h.open("food");
+    h.fill("food", "Loves soup");
+    h.click(&Harness::save_selector("food"));
+    h.wait_status("food", "Saved.");
+    h.wait_closed_on_edit("food");
+    assert_eq!(h.profile_text("food"), "Loves soup");
+
+    // A day page adds a member through the form.
+    h.goto_page("/2026-10-26");
+    assert_eq!(h.js("location.hostname"), ip.to_string());
+    h.member_ready();
+    h.type_member_name("Cleo");
+    h.press("Enter");
+    h.wait_using("Cleo");
+    assert!(h.server_members().iter().any(|(_, name)| name == "Cleo"));
+
+    // The new member rates a meal from its row.
+    h.expand_meal(0);
+    h.wait_for("document.querySelector('.reaction-like') !== null");
+    h.click(".reaction-like");
+    h.wait_pressed(0, true, false);
+    assert_eq!(h.summary_text(0), "Liked by Cleo.");
+    h.goto_page("/2026-10-26");
+    h.member_ready();
+    h.expand_meal(0);
+    assert_eq!(h.summary_text(0), "Liked by Cleo.");
 }
 
 /// Names in the sentence follow the member order, whatever the order the rows were stored in.

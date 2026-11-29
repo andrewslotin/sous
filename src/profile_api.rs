@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// Largest accepted request body, in bytes.
 pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -21,16 +22,20 @@ pub struct ProfileWrite {
     pub(crate) write_pool: SqlitePool,
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
+    /// Whether an IP literal `Host` is accepted: true while no host is listed.
+    accept_ip_literals: bool,
 }
 
 impl ProfileWrite {
-    /// An empty `allowed_hosts` means the loopback defaults, as for `/mcp`.
+    /// An empty `allowed_hosts` (or one of only blank entries) means the loopback defaults plus any IP
+    /// literal `Host`; `/mcp` gets only the defaults.
     pub fn new(
         write_pool: SqlitePool,
         allowed_hosts: Vec<String>,
         allowed_origins: Vec<String>,
     ) -> Self {
-        let allowed_hosts = if allowed_hosts.is_empty() {
+        let accept_ip_literals = allowed_hosts.iter().all(|host| host.trim().is_empty());
+        let allowed_hosts = if accept_ip_literals {
             mcp::DEFAULT_ALLOWED_HOSTS
                 .iter()
                 .map(|host| host.to_string())
@@ -42,6 +47,7 @@ impl ProfileWrite {
             write_pool,
             allowed_hosts,
             allowed_origins,
+            accept_ip_literals,
         }
     }
 }
@@ -213,6 +219,7 @@ pub(crate) fn is_json(headers: &HeaderMap) -> bool {
 }
 
 // ---- Host and Origin, with the semantics of rmcp's `/mcp` checks ----
+// One difference: while no host is listed, an IP literal `Host` is also accepted (see `ProfileWrite::new`).
 
 /// `host` lowercased, without IPv6 brackets.
 fn normalize_host(host: &str) -> String {
@@ -245,11 +252,29 @@ fn host_allowed(host: &(String, Option<u16>), allowed_hosts: &[String]) -> bool 
         })
 }
 
+/// Whether a `Host` header value is a dotted IPv4 address or a bracketed IPv6 address, with any port.
+/// A DNS-rebinding page always has a name as its `Host`, never an IP literal.
+fn is_ip_literal_host(host_header: &str) -> bool {
+    let Ok(authority) = Authority::try_from(host_header) else {
+        return false;
+    };
+    let host = authority.host();
+    match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        Some(inner) => inner.parse::<Ipv6Addr>().is_ok(),
+        None => host.parse::<Ipv4Addr>().is_ok(),
+    }
+}
+
 pub(crate) fn request_allowed(uri: &Uri, headers: &HeaderMap, write: &ProfileWrite) -> bool {
     let Some(host) = request_authority(uri, headers) else {
         return false;
     };
-    if !host_allowed(&host, &write.allowed_hosts) {
+    let ip_literal = write.accept_ip_literals
+        && headers
+            .get(header::HOST)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(is_ip_literal_host);
+    if !ip_literal && !host_allowed(&host, &write.allowed_hosts) {
         return false;
     }
     let Some(origin) = headers.get(header::ORIGIN) else {
@@ -322,5 +347,44 @@ fn origin_listed(origin: &str, allowed: &str) -> bool {
                 }
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_ip_literal_host;
+
+    #[test]
+    fn ip_literals_are_recognised() {
+        for host in [
+            "192.168.1.20",
+            "192.168.1.20:3000",
+            "127.0.0.1",
+            "[fe80::1]",
+            "[fe80::1]:3000",
+            "[::1]",
+            "[::1]:3000",
+        ] {
+            assert!(is_ip_literal_host(host), "{host:?} should be an IP literal");
+        }
+    }
+
+    #[test]
+    fn near_misses_are_not_ip_literals() {
+        for host in [
+            "192.168.1.20.sous.example",
+            "999.1.1.1",
+            "1.2.3",
+            "0x7f.1",
+            "",
+            "fe80::1",
+            "[192.168.1.20]",
+            "localhost",
+            "sous.example",
+            "kitchen.local:3000",
+            "01.2.3.4",
+        ] {
+            assert!(!is_ip_literal_host(host), "{host:?} should not be one");
+        }
     }
 }

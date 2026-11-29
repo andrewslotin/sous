@@ -718,6 +718,157 @@ async fn host_and_origin_are_checked() {
     assert_eq!(reply.status, StatusCode::OK);
 }
 
+/// A POST with the given `Host` and `Origin` (either may be absent) and a valid body.
+async fn post_from(app: &Router, host: Option<&str>, origin: Option<&str>, name: &str) -> Reply {
+    let mut headers = vec![("content-type", "application/json")];
+    headers.extend(host.map(|host| ("host", host)));
+    headers.extend(origin.map(|origin| ("origin", origin)));
+    post_raw(
+        app,
+        &headers,
+        Body::from(json!({"displayName": name}).to_string()),
+    )
+    .await
+}
+
+/// Run `(host, origin, expected status)` rows against `app`, each with a fresh name.
+async fn run_rows(app: &Router, rows: &[(Option<&str>, Option<&str>, StatusCode)]) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    for (host, origin, status) in rows {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let reply = post_from(app, *host, *origin, &format!("Cook {n}")).await;
+        assert_eq!(reply.status, *status, "{host:?} {origin:?}: {}", reply.text);
+        if *status == StatusCode::FORBIDDEN {
+            assert!(reply.headers.get("access-control-allow-origin").is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn ip_literal_hosts_are_accepted_by_default() {
+    const OK: StatusCode = StatusCode::CREATED;
+    const NO: StatusCode = StatusCode::FORBIDDEN;
+    let env = Env::empty().await;
+    let app = env.app();
+    run_rows(
+        &app,
+        &[
+            // C1, C2, C3.
+            (
+                Some("192.168.1.20:3000"),
+                Some("http://192.168.1.20:3000"),
+                OK,
+            ),
+            (Some("[fe80::1]:3000"), Some("http://[fe80::1]:3000"), OK),
+            (Some("[::1]:3000"), Some("http://[::1]:3000"), OK),
+            (Some("192.168.1.20:3000"), None, OK),
+            // C4.
+            (Some("sous.example"), Some("http://sous.example"), NO),
+            (
+                Some("kitchen.local:3000"),
+                Some("http://kitchen.local:3000"),
+                NO,
+            ),
+            // C5.
+            (Some("localhost"), None, OK),
+            (Some("localhost:3000"), Some("http://localhost:3000"), OK),
+            // C6.
+            (
+                Some("192.168.1.20:3000"),
+                Some("http://192.168.1.50:8000"),
+                NO,
+            ),
+            (
+                Some("192.168.1.20:3000"),
+                Some("http://192.168.1.20:8080"),
+                NO,
+            ),
+            (Some("192.168.1.20:3000"), Some("https://evil.example"), NO),
+            (Some("192.168.1.20:3000"), Some("null"), NO),
+            // C7.
+            (
+                Some("192.168.1.20.sous.example"),
+                Some("http://192.168.1.20.sous.example"),
+                NO,
+            ),
+            (Some("999.1.1.1"), Some("http://999.1.1.1"), NO),
+            (Some("1.2.3"), Some("http://1.2.3"), NO),
+            (Some("0x7f.1"), Some("http://0x7f.1"), NO),
+            (Some(""), None, NO),
+            (None, None, NO),
+        ],
+    )
+    .await;
+
+    // C6: a listed origin is accepted.
+    let listed = env.app_with(&[], &["http://192.168.1.50:8000"]);
+    run_rows(
+        &listed,
+        &[(
+            Some("192.168.1.20:3000"),
+            Some("http://192.168.1.50:8000"),
+            OK,
+        )],
+    )
+    .await;
+
+    // C8: a listed host replaces the defaults and turns the IP literal rule off.
+    let named = env.app_with(&["sous.example"], &[]);
+    run_rows(
+        &named,
+        &[
+            (Some("sous.example"), Some("http://sous.example"), OK),
+            (Some("localhost"), Some("http://localhost"), NO),
+            (
+                Some("192.168.1.20:3000"),
+                Some("http://192.168.1.20:3000"),
+                NO,
+            ),
+        ],
+    )
+    .await;
+    let both = env.app_with(&["sous.example", "192.168.1.20"], &[]);
+    run_rows(
+        &both,
+        &[(
+            Some("192.168.1.20:3000"),
+            Some("http://192.168.1.20:3000"),
+            OK,
+        )],
+    )
+    .await;
+    // Blank entries count as no list.
+    for blank in ["", " "] {
+        let app = env.app_with(&[blank], &[]);
+        run_rows(
+            &app,
+            &[
+                (
+                    Some("192.168.1.20:3000"),
+                    Some("http://192.168.1.20:3000"),
+                    OK,
+                ),
+                (Some("localhost"), None, OK),
+                (Some("sous.example"), Some("http://sous.example"), NO),
+            ],
+        )
+        .await;
+    }
+
+    // C9: Host and Origin are still the first answer.
+    let reply = post_raw(
+        &app,
+        &[
+            ("host", "192.168.1.20:3000"),
+            ("origin", "https://evil.example"),
+            ("content-type", "text/plain"),
+        ],
+        Body::from("not json"),
+    )
+    .await;
+    assert_eq!(reply.status, NO);
+}
+
 #[tokio::test]
 async fn the_media_type_is_checked_case_insensitively_with_parameters() {
     let env = Env::empty().await;

@@ -35,16 +35,24 @@ echoes internal details. `GET` and `DELETE` on `/mcp` are rejected, because ther
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SOUS_MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,::1` | Comma-separated `Host` values accepted on `/mcp`. Setting it replaces the defaults. |
-| `SOUS_MCP_ALLOWED_ORIGINS` | empty | Comma-separated `Origin` values accepted on `/mcp`. A request with any other `Origin` is rejected. Requests without an `Origin` header (command-line and desktop clients) are always allowed. |
+| `SOUS_MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,::1` | Comma-separated `Host` values accepted on `/mcp` and on the browser's writes. Setting it replaces the defaults. |
+| `SOUS_MCP_ALLOWED_ORIGINS` | empty | Comma-separated `Origin` values accepted on `/mcp` and on the browser's writes. A request with any other `Origin` is rejected. Requests without an `Origin` header (command-line and desktop clients) are always allowed. |
 
 Requests with a disallowed `Host` or `Origin` get HTTP 403. This protects a local server from DNS-rebinding attacks by
 web pages. Sous sends no CORS headers, so browsers cannot call `/mcp` from another site.
 
-Sous has no authentication. Keep it on the loopback address. To reach it from another machine, put it behind a
-trusted layer that authenticates callers (a VPN, or a reverse proxy with its own login) and add the public host name
-to `SOUS_MCP_ALLOWED_HOSTS`. Anyone who can reach `/mcp` can read and replace every saved week and edit the household
-profile. The profile's `PUT /api/profile/<key>` route is just as open, and uses the same host and origin allowlists.
+The same two variables gate the browser's HTTP writes: `PUT /api/profile/<key>`, `POST /api/members` and
+`PUT`/`DELETE /api/meals/<mealId>/reactions/<memberId>`. There is one difference. While `SOUS_MCP_ALLOWED_HOSTS` is
+unset, those writes also accept a `Host` that is an IP literal (such as `192.168.1.20:3000` or `[fe80::1]:3000`), so
+the pages work when opened by the machine's address. `/mcp` does not: it accepts only the listed `Host` values, or the defaults while none are listed.
+Setting `SOUS_MCP_ALLOWED_HOSTS` turns the IP literal rule off, so then list every name and address you use.
+
+Sous has no authentication. Keep it on the loopback address, or on a network you trust (see
+[Using Sous on your local network](../README.md#using-sous-on-your-local-network)). To reach `/mcp` from another
+machine, add the address or name you use to `SOUS_MCP_ALLOWED_HOSTS`, and put it behind a trusted layer that
+authenticates callers (a VPN, or a reverse proxy with its own login) if the network is not trusted. Anyone who can
+reach `/mcp` can read and replace every saved week and edit the household profile. The HTTP writes are just as open to
+anyone who can reach the server: they can edit the household profile, add members and change meal reactions.
 
 ## Connecting a client
 

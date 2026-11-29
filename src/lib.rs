@@ -77,7 +77,8 @@ pub struct McpConfig {
     /// Dedicated writable pool; used only by `save_week`, the profile writes (`update_profile_section`
     /// and `PUT /api/profile/{key}`), `POST /api/members` and the meal reaction writes.
     pub write_pool: SqlitePool,
-    /// Accepted `Host` values; empty means the loopback defaults.
+    /// Accepted `Host` values; empty means the loopback defaults; the HTTP writes, not `/mcp`, then also
+    /// accept an IP literal `Host`.
     pub allowed_hosts: Vec<String>,
     /// Accepted `Origin` values; empty rejects every request that carries an `Origin` header
     /// other than the request's own origin, which only the profile endpoint accepts.

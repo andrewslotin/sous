@@ -3411,6 +3411,164 @@ async fn put_host_and_origin_use_the_mcp_allowlists() {
     }
 }
 
+/// PUT `/api/profile/food` from `(host, origin)` rows against `app`, chaining the revision.
+/// `true` rows must save (200); `false` rows must be 403 `forbidden`.
+async fn put_rows(app: &Router, rows: &[(Option<&str>, Option<&str>, bool)]) {
+    let mut rev = section(&http_profile(app).await, FOOD)["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (n, (host, origin, allowed)) in rows.iter().enumerate() {
+        let mut headers = vec![("content-type", "application/json")];
+        headers.extend(host.map(|host| ("host", host)));
+        headers.extend(origin.map(|origin| ("origin", origin)));
+        let text = format!("saved {n}");
+        let reply = put_raw(
+            app,
+            "/api/profile/food",
+            &headers,
+            Body::from(put_body(&text, &rev).to_string()),
+        )
+        .await;
+        if *allowed {
+            assert_eq!(
+                reply.status,
+                StatusCode::OK,
+                "{host:?} {origin:?}: {}",
+                reply.text
+            );
+            rev = reply.json()["revision"].as_str().unwrap().to_owned();
+        } else {
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{host:?} {origin:?}");
+            assert_eq!(error_code(&reply), "forbidden");
+        }
+    }
+}
+
+#[tokio::test]
+async fn put_accepts_ip_literal_hosts_while_no_host_is_listed() {
+    let env = Env::empty().await;
+    let lan = "192.168.1.20:3000";
+    let lan_origin = "http://192.168.1.20:3000";
+    let app = env.app(journey_clock());
+    put_rows(
+        &app,
+        &[
+            // C1, C2, C3.
+            (Some(lan), Some(lan_origin), true),
+            (Some("[fe80::1]:3000"), Some("http://[fe80::1]:3000"), true),
+            (Some("[::1]:3000"), Some("http://[::1]:3000"), true),
+            (Some(lan), None, true),
+            // C4.
+            (Some("sous.example"), Some("http://sous.example"), false),
+            (
+                Some("kitchen.local:3000"),
+                Some("http://kitchen.local:3000"),
+                false,
+            ),
+            // C5.
+            (Some("localhost"), None, true),
+            (Some("localhost:3000"), Some("http://localhost:3000"), true),
+            // C6.
+            (Some(lan), Some("http://192.168.1.50:8000"), false),
+            (Some(lan), Some("http://192.168.1.20:8080"), false),
+            (Some(lan), Some("https://evil.example"), false),
+            (Some(lan), Some("null"), false),
+            // C7.
+            (
+                Some("192.168.1.20.sous.example"),
+                Some("http://192.168.1.20.sous.example"),
+                false,
+            ),
+            (Some("999.1.1.1"), Some("http://999.1.1.1"), false),
+            (Some("1.2.3"), Some("http://1.2.3"), false),
+            (Some("0x7f.1"), Some("http://0x7f.1"), false),
+            (Some(""), None, false),
+            (None, None, false),
+        ],
+    )
+    .await;
+
+    // C6: a listed origin is accepted.
+    let listed = env.app_with(
+        journey_clock(),
+        vec![],
+        vec!["http://192.168.1.50:8000".into()],
+    );
+    put_rows(
+        &listed,
+        &[(Some(lan), Some("http://192.168.1.50:8000"), true)],
+    )
+    .await;
+
+    // C8: a listed host replaces the defaults and turns the IP literal rule off.
+    let named = env.app_with(journey_clock(), vec!["sous.example".into()], vec![]);
+    put_rows(
+        &named,
+        &[
+            (Some("sous.example"), Some("http://sous.example"), true),
+            (Some("localhost"), Some("http://localhost"), false),
+            (Some(lan), Some(lan_origin), false),
+        ],
+    )
+    .await;
+    let both = env.app_with(
+        journey_clock(),
+        vec!["sous.example".into(), "192.168.1.20".into()],
+        vec![],
+    );
+    put_rows(&both, &[(Some(lan), Some(lan_origin), true)]).await;
+    for blank in ["", " "] {
+        let app = env.app_with(journey_clock(), vec![blank.into()], vec![]);
+        put_rows(
+            &app,
+            &[
+                (Some(lan), Some(lan_origin), true),
+                (Some("localhost"), None, true),
+                (Some("sous.example"), Some("http://sous.example"), false),
+            ],
+        )
+        .await;
+    }
+    assert!(sous::mcp::parse_list(Some("")).is_empty());
+
+    // C9: Host and Origin are still the first answer, over an unknown section and a bad body.
+    let reply = put_raw(
+        &app,
+        "/api/profile/nope",
+        &[
+            ("host", lan),
+            ("origin", "https://evil.example"),
+            ("content-type", "text/plain"),
+        ],
+        Body::from("not json"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn mcp_does_not_accept_ip_literal_hosts() {
+    let env = Env::with_fixtures().await;
+    let app = env.app(journey_clock());
+    let list =
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": meta()}})
+            .to_string();
+    for origin in [None, Some("http://192.168.1.20:3000")] {
+        let mut builder = Request::post("/mcp")
+            .header("host", "192.168.1.20:3000")
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/list");
+        if let Some(origin) = origin {
+            builder = builder.header("origin", origin);
+        }
+        let reply = send(&app, builder.body(Body::from(list.clone())).unwrap()).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{origin:?}");
+    }
+}
+
 #[tokio::test]
 async fn get_methods_and_405s_on_the_profile_routes() {
     let env = Env::empty().await;

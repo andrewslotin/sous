@@ -486,6 +486,125 @@ async fn host_and_origin_checks() {
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
 }
 
+/// PUT and DELETE with the given `Host` and `Origin` (either may be absent); both must answer alike.
+async fn both_from(app: &Router, host: Option<&str>, origin: Option<&str>, allowed: bool) {
+    let mut headers = vec![("content-type", "application/json")];
+    headers.extend(host.map(|host| ("host", host)));
+    headers.extend(origin.map(|origin| ("origin", origin)));
+    let (put_status, delete_status) = if allowed {
+        (StatusCode::OK, StatusCode::NO_CONTENT)
+    } else {
+        (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN)
+    };
+    let put = raw(
+        app,
+        Method::PUT,
+        &uri(MON_BREAKFAST, ANA),
+        &headers,
+        Body::from(r#"{"value":"like"}"#),
+    )
+    .await;
+    assert_eq!(put.status, put_status, "PUT {host:?} {origin:?}");
+    let delete = raw(
+        app,
+        Method::DELETE,
+        &uri(MON_BREAKFAST, ANA),
+        &headers,
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(delete.status, delete_status, "DELETE {host:?} {origin:?}");
+}
+
+#[tokio::test]
+async fn ip_literal_hosts_are_accepted_by_default() {
+    let env = Env::new().await;
+    let app = env.app();
+    let lan = "192.168.1.20:3000";
+    let lan_origin = "http://192.168.1.20:3000";
+    for (host, origin, allowed) in [
+        // C1, C2, C3.
+        (Some(lan), Some(lan_origin), true),
+        (Some("[fe80::1]:3000"), Some("http://[fe80::1]:3000"), true),
+        (Some("[::1]:3000"), Some("http://[::1]:3000"), true),
+        (Some(lan), None, true),
+        // C4.
+        (Some("sous.example"), Some("http://sous.example"), false),
+        (
+            Some("kitchen.local:3000"),
+            Some("http://kitchen.local:3000"),
+            false,
+        ),
+        // C5.
+        (Some("localhost"), None, true),
+        (Some("localhost:3000"), Some("http://localhost:3000"), true),
+        // C6.
+        (Some(lan), Some("http://192.168.1.50:8000"), false),
+        (Some(lan), Some("http://192.168.1.20:8080"), false),
+        (Some(lan), Some("https://evil.example"), false),
+        (Some(lan), Some("null"), false),
+        // C7.
+        (
+            Some("192.168.1.20.sous.example"),
+            Some("http://192.168.1.20.sous.example"),
+            false,
+        ),
+        (Some("999.1.1.1"), Some("http://999.1.1.1"), false),
+        (Some("1.2.3"), Some("http://1.2.3"), false),
+        (Some("0x7f.1"), Some("http://0x7f.1"), false),
+        (Some(""), None, false),
+        (None, None, false),
+    ] {
+        both_from(&app, host, origin, allowed).await;
+    }
+
+    // C6: a listed origin is accepted.
+    let listed = env.app_with(&[], &["http://192.168.1.50:8000"]);
+    both_from(&listed, Some(lan), Some("http://192.168.1.50:8000"), true).await;
+
+    // C8: a listed host replaces the defaults and turns the IP literal rule off.
+    let named = env.app_with(&["sous.example"], &[]);
+    both_from(
+        &named,
+        Some("sous.example"),
+        Some("http://sous.example"),
+        true,
+    )
+    .await;
+    both_from(&named, Some("localhost"), Some("http://localhost"), false).await;
+    both_from(&named, Some(lan), Some(lan_origin), false).await;
+    let both = env.app_with(&["sous.example", "192.168.1.20"], &[]);
+    both_from(&both, Some(lan), Some(lan_origin), true).await;
+    for blank in ["", " "] {
+        let app = env.app_with(&[blank], &[]);
+        both_from(&app, Some(lan), Some(lan_origin), true).await;
+        both_from(&app, Some("localhost"), None, true).await;
+        both_from(
+            &app,
+            Some("sous.example"),
+            Some("http://sous.example"),
+            false,
+        )
+        .await;
+    }
+
+    // C9: Host and Origin are still the first answer, even for an unknown meal or a bad body.
+    let headers = [
+        ("host", lan),
+        ("origin", "https://evil.example"),
+        ("content-type", "text/plain"),
+    ];
+    let reply = raw(
+        &app,
+        Method::PUT,
+        &uri(MISSING, ANA),
+        &headers,
+        Body::from("not json"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn unavailable_cases() {
     let env = Env::new().await;
