@@ -67,7 +67,7 @@ The root route retains `/` in the address bar. On each navigation or reload it r
 
 A date path is exactly `YYYY-MM-DD`: four, two and two ASCII digits, a real calendar date, and its ISO week fully representable. A well-formed but impossible or unrepresentable date (such as `/2026-02-30`) renders the invalid date page (HTTP 404). `/2026-1-5` is not date-shaped, so it is a plain 404.
 
-A plan page shows one day, the page's displayed date (`displayedDate` in the page data). At `/<date>` it is the date. At `/` and `/<year>/<week>` it is today when today is in the week and Monday otherwise. A missing-plan page for a date path also carries its date; invalid pages have none. Previous and next day are ordinary links to date paths, so every day change is a navigation; the first and last representable days have a disabled step. The page has no tabs and no day selector.
+A plan page shows one day, the page's displayed date (`displayedDate` in the page data). At `/<date>` it is the date. At `/` and `/<year>/<week>` it is today when today is in the week and Monday otherwise. A missing-plan page for a date path also carries its date; invalid pages have none. Day and missing-plan pages are titled for their displayed date, for example “Meal plan for Wed, Nov 11th”. Previous and next day are ordinary links to date paths, so every day change is a navigation; the first and last representable days have a disabled step. The page has no tabs and no day selector.
 
 ## Missing data and errors
 

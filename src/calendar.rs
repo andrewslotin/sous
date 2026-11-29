@@ -175,6 +175,18 @@ pub fn date_path(date: NaiveDate) -> String {
     format!("/{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
 }
 
+/// The browser title of a day or missing-plan page: "Meal plan for Wed, Nov 11th".
+pub fn day_page_title(date: NaiveDate) -> String {
+    let day = date.day();
+    let suffix = match day {
+        1 | 21 | 31 => "st",
+        2 | 22 => "nd",
+        3 | 23 => "rd",
+        _ => "th",
+    };
+    format!("Meal plan for {} {day}{suffix}", date.format("%a, %b"))
+}
+
 /// Monday..Sunday dates of an ISO week, or `None` if the week does not exist
 /// or is not fully representable in 0001-01-01..=9999-12-31.
 pub fn week_dates(iso_year: i32, iso_week: u32) -> Option<[NaiveDate; 7]> {
@@ -200,6 +212,42 @@ mod tests {
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn day_page_title_format() {
+        for (y, m, day, expected) in [
+            // The spec's examples.
+            (2026, 11, 1, "Meal plan for Sun, Nov 1st"),
+            (2026, 11, 2, "Meal plan for Mon, Nov 2nd"),
+            (2026, 11, 3, "Meal plan for Tue, Nov 3rd"),
+            (2026, 11, 11, "Meal plan for Wed, Nov 11th"),
+            (2026, 11, 12, "Meal plan for Thu, Nov 12th"),
+            (2026, 11, 13, "Meal plan for Fri, Nov 13th"),
+            (2026, 11, 21, "Meal plan for Sat, Nov 21st"),
+            (2026, 11, 22, "Meal plan for Sun, Nov 22nd"),
+            (2026, 11, 23, "Meal plan for Mon, Nov 23rd"),
+            (2026, 12, 31, "Meal plan for Thu, Dec 31st"),
+            // Day 4 takes "th".
+            (2026, 11, 4, "Meal plan for Wed, Nov 4th"),
+            // All twelve months, on the 1st of 2026.
+            (2026, 1, 1, "Meal plan for Thu, Jan 1st"),
+            (2026, 2, 1, "Meal plan for Sun, Feb 1st"),
+            (2026, 3, 1, "Meal plan for Sun, Mar 1st"),
+            (2026, 4, 1, "Meal plan for Wed, Apr 1st"),
+            (2026, 5, 1, "Meal plan for Fri, May 1st"),
+            (2026, 6, 1, "Meal plan for Mon, Jun 1st"),
+            (2026, 7, 1, "Meal plan for Wed, Jul 1st"),
+            (2026, 8, 1, "Meal plan for Sat, Aug 1st"),
+            (2026, 9, 1, "Meal plan for Tue, Sep 1st"),
+            (2026, 10, 1, "Meal plan for Thu, Oct 1st"),
+            (2026, 11, 1, "Meal plan for Sun, Nov 1st"),
+            (2026, 12, 1, "Meal plan for Tue, Dec 1st"),
+            // Day 31 in a 31-day month.
+            (2026, 1, 31, "Meal plan for Sat, Jan 31st"),
+        ] {
+            assert_eq!(day_page_title(d(y, m, day)), expected, "{y}-{m}-{day}");
+        }
     }
 
     #[test]

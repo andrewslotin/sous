@@ -437,7 +437,7 @@ async fn week_page_payload_and_dates() {
     let pool = t.reader().await;
     let (s, _, body) = get(&pool, "/2026/44").await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(title(&body), "Meal Plan — 2026 week 44");
+    assert_eq!(title(&body), "Meal plan for Mon, Oct 26th");
     let page = page_json(&body);
     assert_eq!(page["kind"], "week");
     assert_eq!(page["document"]["week"]["startDate"], "2026-10-26");
@@ -523,7 +523,7 @@ async fn root_missing_current_week_is_200_with_summary() {
     let (s, h, body) = get(&pool, "/").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(h[header::CACHE_CONTROL], "no-store");
-    assert_eq!(title(&body), "Meal Plan — 2026 week 49");
+    assert_eq!(title(&body), "Meal plan for Wed, Dec 2nd");
     assert_eq!(
         page_json(&body),
         json!({
@@ -572,7 +572,7 @@ async fn explicit_missing_week_is_404_without_weeks() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert_eq!(h[header::CACHE_CONTROL], "no-store");
     assert_eq!(h[header::CONTENT_TYPE], "text/html; charset=utf-8");
-    assert_eq!(title(&body), "Meal Plan — 2026 week 45");
+    assert_eq!(title(&body), "Meal plan for Mon, Nov 2nd");
     assert_eq!(
         page_json(&body),
         json!({
@@ -1537,7 +1537,7 @@ async fn date_pages_show_the_week_that_holds_the_date() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(h[header::CACHE_CONTROL], "no-store");
     assert_eq!(h[header::CONTENT_TYPE], "text/html; charset=utf-8");
-    assert_eq!(title(&body), "Meal Plan — 2026 week 46");
+    assert_eq!(title(&body), "Meal plan for Wed, Nov 11th");
     let page = page_json(&body);
     assert_eq!(page["kind"], "week");
     assert_eq!(page["displayedDate"], "2026-11-11");
@@ -1558,7 +1558,7 @@ async fn date_pages_show_the_week_that_holds_the_date() {
     let (s, h, body) = get(&pool, "/2025-12-29").await;
     assert_eq!(s, StatusCode::OK);
     assert!(h.get(header::LOCATION).is_none());
-    assert_eq!(title(&body), "Meal Plan — 2026 week 1");
+    assert_eq!(title(&body), "Meal plan for Mon, Dec 29th");
     let page = page_json(&body);
     assert_eq!(page["displayedDate"], "2025-12-29");
     assert_eq!(page["document"]["week"]["isoYear"], 2026);
@@ -1600,7 +1600,7 @@ async fn date_page_status_table() {
         assert!(page["markedDays"].is_array(), "{uri}");
     }
     let (_, _, body) = get(&pool, "/2026-11-11").await;
-    assert_eq!(title(&body), "Meal Plan — 2026 week 46");
+    assert_eq!(title(&body), "Meal plan for Wed, Nov 11th");
 
     // The same dates with a bare week row stored are 200 week pages.
     insert_weeks(&t, &[(1, 1), (9999, 51)]).await;
@@ -2057,6 +2057,130 @@ async fn embedded_document_equals_the_api_body_on_date_routes() {
             serde_json::from_str::<Value>(&api).unwrap(),
             "{page_uri}"
         );
+    }
+}
+
+// ---- Feature 26: day page title ----
+
+#[tokio::test]
+async fn day_page_titles_name_the_displayed_date() {
+    let t = TestDb::with_fixture().await;
+    let pool = t.reader().await;
+    for (date, expected) in [
+        ("2026-11-01", "Meal plan for Sun, Nov 1st"),
+        ("2026-11-02", "Meal plan for Mon, Nov 2nd"),
+        ("2026-11-03", "Meal plan for Tue, Nov 3rd"),
+        ("2026-11-11", "Meal plan for Wed, Nov 11th"),
+        ("2026-11-12", "Meal plan for Thu, Nov 12th"),
+        ("2026-11-13", "Meal plan for Fri, Nov 13th"),
+        ("2026-11-21", "Meal plan for Sat, Nov 21st"),
+        ("2026-11-22", "Meal plan for Sun, Nov 22nd"),
+        ("2026-11-23", "Meal plan for Mon, Nov 23rd"),
+        ("2026-12-31", "Meal plan for Thu, Dec 31st"),
+    ] {
+        let (s, _, body) = get(&pool, &format!("/{date}")).await;
+        // The fixture holds only 2026-W44, which covers 2026-11-01.
+        let status = if date == "2026-11-01" {
+            StatusCode::OK
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        assert_eq!(s, status, "{date}");
+        assert_eq!(title(&body), expected, "{date}");
+        assert_eq!(page_json(&body)["displayedDate"], date, "{date}");
+    }
+}
+
+#[tokio::test]
+async fn week_page_title_follows_the_displayed_date() {
+    let t = TestDb::with_fixture().await;
+    let pool = t.reader().await;
+
+    // The clock is in 2026-W44: the page is titled for today.
+    let (s, _, body) = get_at(&pool, berlin(2026, 10, 29, 12, 0, 0), "/2026/44").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(title(&body), "Meal plan for Thu, Oct 29th");
+    // Otherwise it is the week's Monday.
+    let (s, _, body) = get(&pool, "/2026/44").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(title(&body), "Meal plan for Mon, Oct 26th");
+    // 2026-W1 starts in the previous calendar year; it is not stored in the fixture.
+    let (s, _, body) = get(&pool, "/2026/1").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(title(&body), "Meal plan for Mon, Dec 29th");
+}
+
+#[tokio::test]
+async fn root_title_is_today_in_the_service_timezone() {
+    let t = TestDb::with_fixture().await;
+    let pool = t.reader().await;
+    // `berlin` takes UTC components: 22:59:59 UTC is 23:59:59 CET.
+    let (_, _, body) = get_at(&pool, berlin(2026, 11, 10, 22, 59, 59), "/").await;
+    assert_eq!(title(&body), "Meal plan for Tue, Nov 10th");
+    let (_, _, body) = get_at(&pool, berlin(2026, 11, 10, 23, 0, 0), "/").await;
+    assert_eq!(title(&body), "Meal plan for Wed, Nov 11th");
+}
+
+#[tokio::test]
+async fn missing_page_title_matches_day_view() {
+    let t = TestDb::with_fixture().await;
+    let pool = t.reader().await;
+    for (uri, status) in [
+        ("/", StatusCode::OK),
+        ("/2026/45", StatusCode::NOT_FOUND),
+        ("/2026-11-11", StatusCode::NOT_FOUND),
+    ] {
+        let (s, _, body) = get(&pool, uri).await;
+        assert_eq!(s, status, "{uri}");
+        let page = page_json(&body);
+        assert_eq!(page["kind"], "missing", "{uri}");
+        let displayed =
+            chrono::NaiveDate::parse_from_str(page["displayedDate"].as_str().unwrap(), "%Y-%m-%d")
+                .unwrap();
+        assert_eq!(
+            title(&body),
+            sous::calendar::day_page_title(displayed),
+            "{uri}"
+        );
+    }
+
+    // With the week stored, the day view of the same date has the identical title.
+    insert_weeks(&t, &[(2026, 46)]).await;
+    let (s, _, body) = get(&pool, "/2026-11-11").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(title(&body), "Meal plan for Wed, Nov 11th");
+}
+
+#[tokio::test]
+async fn other_page_titles_are_unchanged() {
+    let t = TestDb::with_fixture().await;
+    let pool = t.reader().await;
+    for (uri, expected) in [
+        ("/2026/99", "Invalid week — Meal Plan"),
+        ("/2026-13-01", "Invalid date — Meal Plan"),
+        ("/2026", "2026 — Meal Plan"),
+        ("/profile", "Household — Meal Plan"),
+        ("/nope/nope/nope", "Not found"),
+    ] {
+        let (s, _, body) = get(&pool, uri).await;
+        if uri == "/nope/nope/nope" {
+            assert_eq!(s, StatusCode::NOT_FOUND, "{uri}");
+        }
+        assert_eq!(title(&body), expected, "{uri}");
+    }
+    for uri in [
+        "/",
+        "/2026/44",
+        "/2026/46",
+        "/2026-11-11",
+        "/2026/99",
+        "/2026-13-01",
+        "/2026",
+        "/profile",
+        "/nope/nope/nope",
+    ] {
+        let (_, _, body) = get(&pool, uri).await;
+        assert!(!body.contains("Meal Plan — "), "{uri}");
     }
 }
 

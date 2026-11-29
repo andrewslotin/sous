@@ -217,7 +217,7 @@ async fn show_week(
             calendar::week_dates(iso_year, iso_week).expect("summary exists")[0]
         }
     });
-    let title = format!("Meal Plan — {iso_year} week {iso_week}");
+    let title = calendar::day_page_title(displayed);
 
     let loaded = match queries::load_week_page(&state.pool, iso_year, iso_week).await {
         Ok(loaded) => loaded,

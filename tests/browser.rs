@@ -603,6 +603,19 @@ fn clock_at(y: i32, mo: u32, d: u32, h: u32, mi: u32, sec: u32) -> Clock {
 
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn day_page_document_title_is_the_servers() {
+    // 23:30 UTC on Nov 10 is already Nov 11 in Berlin, whatever the browser's own timezone.
+    let h = Opts::new()
+        .clock(clock_at(2026, 11, 10, 23, 30, 0))
+        .path("/2026-11-11")
+        .launch();
+    assert_eq!(h.js("document.title"), "Meal plan for Wed, Nov 11th");
+    h.goto_page("/");
+    assert_eq!(h.js("document.title"), "Meal plan for Wed, Nov 11th");
+}
+
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn plan_header_range_and_no_all_weeks_link() {
     let h = Harness::start("", 1280);
     assert_eq!(h.text(".title"), "Meal Plan: Oct 26 – Nov 1");
