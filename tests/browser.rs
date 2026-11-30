@@ -232,9 +232,14 @@ impl Opts {
             format!("http://{addr}")
         });
         // No path: headless_chrome uses $CHROME, then searches PATH and standard install locations.
+        // Report a mouse (fine pointer that can hover) on every platform: headless Chrome on a Linux
+        // runner has no pointer device and would otherwise match `(hover: none)`.
         let browser = Browser::new(LaunchOptions {
             headless: true,
             sandbox: false,
+            args: vec![std::ffi::OsStr::new(
+                "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+            )],
             ..Default::default()
         })
         .expect("launch Chrome");
