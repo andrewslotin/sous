@@ -45,7 +45,9 @@ stand on its own:
   `src/model.rs`. Pin any fixture rows (ids, positions, text) that more than one agent's tests rely on. For
   `web/` work, pin the DOM tree, class names and the CSS spacing (margins or gaps) the tests will measure. When a
   control acts on something that loads asynchronously, pin what it does while that is still loading, and while its target is disabled by an action in flight (feature 27:
-  a prompt fired while adding a name was in flight lost its focus move). In feature 23,
+  a prompt fired while adding a name was in flight lost its focus move). When a write adds to a list the server
+  orders, pin a refetch, not a local append, and keep it inside the in-flight state (feature 29: Codex caught both
+  the appended order and a refetch that re-enabled the links early). In feature 23,
   Codex caught a prompt that couldn't move focus to footer choices that hadn't loaded yet. Pin each state's DOM
   and each focus move's target selector, and say the focus waits until that target renders: in feature 25 a store
   update rendered before local state changed, and focus fell to the body. A flex `gap` also spaces empty children,
@@ -76,7 +78,8 @@ independent area, for example backend and frontend. Each prompt should:
 - point the agent at the brief and name its role;
 - forbid progress text: "Keep calling tools without sending text; your only text message is the final report";
 - repeat the file-writing rule in the prompt itself ("change files only with Write/Edit, never scripts or
-  heredocs"): a worker that read it only in the brief still edited `web/` with a Python script;
+  heredocs, never `sed -i`"): a worker that read it only in the brief still edited `web/` with a Python script,
+  and a feature 29 worker edited the tests with `sed -i`;
 - require `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` to pass before it reports, and
   for `web/` work the full browser suite, rerun after its last edit: a feature 27 worker fixed one failing test and
   reran only that one;
@@ -96,6 +99,10 @@ Repeat until the agent sends its hand-back report. Treat each report as a claim 
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo test --test browser -- --ignored
 ```
+
+On a loaded machine a full browser run can fail inside the harness, not at an assertion: in Chrome's launch, a
+navigation, an evaluate or a wait timeout. Read each panic's line in `tests/browser.rs`. Rerun those tests one at a
+time, and report both runs. In feature 29, full runs had 11 and then 4 such failures, and every one passed alone.
 
 Read the key new code: the migration, the handlers, the queries and the changed JSX/CSS. Compare it with the spec
 and the reference, and catch scope creep or gaps before asking Codex to review. Check the brief's test map item by
