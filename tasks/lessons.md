@@ -90,6 +90,10 @@
   reaction icons that did nothing with no member chosen, then had to tap again after introducing themselves.
 - "Only in page memory" doesn't mean forgotten on leaving: the back/forward cache restores the JavaScript heap. Clear
   such state on `pagehide`. Headless Chrome doesn't cache this app's `no-store` pages, so test by firing `pagehide`.
+- When the page sends the user somewhere to do something, take them to the place where they act, not to a link that
+  opens it. In feature 29 a reaction icon with no member chosen focused "Introduce yourself", and the user then had to
+  click it to get the name field. Check every focus move the spec pins for a further step the user is left to take,
+  and raise it before building.
 - Before repeating a worker's claim that a state is unreachable, trace every source of the data that gates it. In
   feature 27 a worker skipped a test because "icons render only once the member list loads", and I passed that on
   without checking. The meal cards fall back to the page's own member list, so the load-error case was reachable,

@@ -81,9 +81,8 @@ Out of scope: fuzzy or accent-insensitive matching ("jose" finding "José"), and
 
 Feature 27's behaviour stays: choosing a reaction icon with no one chosen scrolls to the selector, says "Choose who you are to rate meals.", and keeps the icon for whoever is chosen next. Only the focus target changes, because there are no name buttons:
 
-- to the field if the form is open;
-- otherwise to "Introduce yourself";
-- otherwise to "Try again" after a load error.
+- to the field: the icon opens the form if it is closed, with an empty field, as "Introduce yourself" does;
+- to "Try again" after a load error.
 
 The rules for waiting while the list loads or a request is in flight, and for dropping the move when focus has gone elsewhere, are unchanged.
 
@@ -118,7 +117,7 @@ Use only existing tokens. The selector carries no primary colour, no shape, and 
   - Rewrite the Member selector entry to match this spec and the design system's MemberSelector: the four states, the suggestions, the keys, the list's look, the semantics, the messages, adding an existing name, and the focus moves.
   - Brand words: remove "You are", "Not Ana?", "That name is already in use." and "Choose Ana" from the member selector's words, and add "Not you?". "Hi, Ana!" stays the app's one exclamation mark.
   - `label` uses: remove `YOU ARE`.
-  - Meal reactions, No chosen member: change the focus target to the field when the form is open, then "Introduce yourself", then "Try again".
+  - Meal reactions, No chosen member: change the focus target to the field, opening the form if it is closed, or "Try again" after a load error.
 - [README](../../README.md): in the members paragraph, say that you pick yourself by typing your name, which suggests the household's names.
 - [Feature tracker](../README.md): add feature 29, depending on features 25 and 27.
 - No change to the technical design, OpenAPI document or MCP guide: the 409 response is unchanged.
@@ -133,7 +132,7 @@ Use only existing tokens. The selector carries no primary colour, no shape, and 
 6. **Keys:** ArrowUp, ArrowDown, Enter and Escape behave as in the table, including wrapping at both ends. Focus stays in the field throughout, and `aria-activedescendant` follows the active row.
 7. **Existing name:** adding "ana" when Ana exists chooses Ana, shows no "already in use" message and creates no new member. A list that hasn't seen Ana yet gives the same result.
 8. **New name:** adding a name that matches no one adds and chooses that member, as now. A failed add shows "Couldn't add your name. Try again." and keeps the draft.
-9. **Reaction icons:** with no one chosen, a reaction icon focuses "Introduce yourself", or the field when the form is open, and shows "Choose who you are to rate meals.".
+9. **Reaction icons:** with no one chosen, a reaction icon opens the form if it is closed and focuses the field, or "Try again" after a load error, and shows "Choose who you are to rate meals.".
 10. **In flight:** every link is disabled and `ink-faint`, no list shows while typing, and Cancel and Escape do nothing.
 11. **Semantics:** the field is a combobox with `aria-expanded` and `aria-controls`; the list is a listbox named "Household members" whose rows are options with `aria-selected`.
 12. **Layout:** the list opens above the field, isn't clipped by the footer, has rows at least 44px tall, and is never wider than the column. At 320px an 80-character name wraps in the greeting and in the list with no horizontal overflow.

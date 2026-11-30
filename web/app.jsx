@@ -239,7 +239,8 @@ function saveMember(id) {
 
 // Shared by the footer selector and the day page's reactions: the chosen id and the last loaded list (null until loaded).
 // `kept` holds the latest icon chosen per meal (meal id to value) while no member is chosen; page memory only.
-const memberStore = { state: { members: null, selectedId: storedMember() }, listeners: new Set(), kept: new Map() };
+// `busy` is true while the selector has a request in flight (an add or a reload).
+const memberStore = { state: { members: null, selectedId: storedMember() }, listeners: new Set(), kept: new Map(), busy: false };
 
 // A page restored from the back/forward cache keeps its memory: leaving the page forgets the kept choices.
 window.addEventListener("pagehide", () => memberStore.kept.clear());
@@ -274,6 +275,58 @@ function focusPrompted(target) {
   else if (memberStore.prompt) memberStore.prompt();
 }
 
+// The control a reaction prompt focuses as it is: the name field when the form is open, else "Try again" after a load error.
+// With neither, "Introduce yourself" is not focused: the prompt opens the form instead (see `runMemberPrompt`).
+// A control is ready only when it exists, is enabled and no request is in flight.
+function memberPromptTarget(section) {
+  return section.querySelector("#member-name") || section.querySelector(".member-retry");
+}
+
+function memberPromptReady(target) {
+  return target !== null && !target.disabled && !memberStore.busy;
+}
+
+// Whether the selector can take a reaction prompt now: it has a target, or a link that opens the form.
+function memberPromptAvailable(section) {
+  return memberPromptReady(memberPromptTarget(section) || section.querySelector(".member-introduce"));
+}
+
+// Carries out a reaction prompt: focuses the open field or "Try again", or opens the form (which then focuses its field).
+function runMemberPrompt(section) {
+  const target = memberPromptTarget(section);
+  if (target !== null) focusPrompted(target);
+  else if (memberStore.openForm) memberStore.openForm();
+}
+
+// At most this many suggestions show.
+const MEMBER_SUGGESTION_LIMIT = 6;
+
+// The members whose names contain the draft (ignoring case): names that start with it first, then the others,
+// each in household order.
+function memberSuggestions(members, draft) {
+  const q = draft.trim().toLowerCase();
+  if (q === "") return [];
+  const matches = members.filter((m) => m.displayName.toLowerCase().includes(q));
+  const starts = matches.filter((m) => m.displayName.toLowerCase().startsWith(q));
+  return [...starts, ...matches.filter((m) => !starts.includes(m))].slice(0, MEMBER_SUGGESTION_LIMIT);
+}
+
+// A suggestion's name with the first match in a <mark>. A name whose length changes when lower-cased ("İ") has no mark,
+// since the match's position in the lower-cased text is not its position in the name.
+function markedName(displayName, draft) {
+  const q = draft.trim().toLowerCase();
+  const lower = displayName.toLowerCase();
+  if (lower.length !== displayName.length) return displayName;
+  const i = lower.indexOf(q);
+  return (
+    <>
+      {displayName.slice(0, i)}
+      <mark>{displayName.slice(i, i + q.length)}</mark>
+      {displayName.slice(i + q.length)}
+    </>
+  );
+}
+
 function useMemberState() {
   return React.useSyncExternalStore(subscribeMembers, memberSnapshot);
 }
@@ -283,21 +336,30 @@ function withMember(list, member) {
   return list.some((m) => m.id === member.id) ? list : [...list, member];
 }
 
-// Who is using Sous on this device: choose a household member or introduce yourself.
+// Who is using Sous on this device: "Introduce yourself", or "Hi, Ana! Not you?". Either link opens a name field that
+// suggests the household's matching names; choosing one, or adding a name the server already knows, picks that member.
 // The choice is a local convenience (only the id is stored); it is sent only as the member id of a reaction write.
 function MemberSelector() {
   const { members, selectedId } = useMemberState();
-  const [changing, setChanging] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  // One message at a time: { kind: "using" | "taken" | "failed" | "load" | "prompt", member? }, or null.
+  // Whether the suggestion list is open (only typing opens it), and the index of the active row, or null.
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(null);
+  // One message at a time: { kind: "using" | "failed" | "load" | "prompt", member? }, or null.
   const [status, setStatus] = useState(null);
   const root = useRef(null);
   const focusNext = useRef(null);
   const alive = useRef(true);
   const selectedRef = useRef(selectedId);
   const inFlight = useRef(false);
+  const listRequest = useRef(0);
+  const promptFocus = useRef(false);
+  const setFlight = (value) => {
+    inFlight.current = value;
+    memberStore.busy = value;
+  };
 
   // Move focus after the render that creates its target.
   useEffect(() => {
@@ -306,7 +368,11 @@ function MemberSelector() {
     // A target not yet rendered, or still disabled (a request is finishing), is tried again on the next render.
     if (!target || target.disabled) return;
     focusNext.current = null;
-    target.focus();
+    // A reaction prompt opened the form: its field takes the prompted focus, outline and message.
+    if (promptFocus.current) {
+      promptFocus.current = false;
+      focusPrompted(target);
+    } else target.focus();
   });
 
   // A reaction prompt activated before the list arrived: focus the selector once it has a target,
@@ -314,29 +380,30 @@ function MemberSelector() {
   useEffect(() => {
     const prompt = memberStore.focusPending;
     if (!prompt) return;
-    const target =
-      root.current.querySelector(".member-choice") ||
-      root.current.querySelector(".member-introduce") ||
-      root.current.querySelector(".member-retry");
     // A member got chosen meanwhile (the add succeeded): the prompt is moot.
     if (members !== null && members.some((m) => m.id === selectedId)) {
       memberStore.focusPending = null;
       return;
     }
-    // Still loading, or the target is disabled while an add is in flight: wait for a later render.
-    if (!target || target.disabled) return;
+    // Still loading, or a request is in flight: wait for a later render.
+    if (!memberPromptAvailable(root.current)) return;
     memberStore.focusPending = null;
     if (prompt.isConnected && (document.activeElement === prompt || document.activeElement === document.body)) {
       scrollToMemberSelector(root.current);
-      focusPrompted(target);
+      runMemberPrompt(root.current);
     }
   });
 
-  const load = () => {
+  // Fetches the household's list in its order, and stores it, dropping a saved id the list lacks.
+  // Does nothing when the page is gone or a newer request has been made; rejects when the response is not a valid list.
+  // `stored` runs right after the list is stored, in the same step, so a message it clears cannot overwrite one the new
+  // render asks for.
+  const fetchList = (stored) => {
+    const request = ++listRequest.current;
     return fetch("/api/members")
       .then((res) => (res.status === 200 ? res.json() : Promise.reject(new Error("status"))))
       .then((body) => {
-        if (!alive.current) return;
+        if (!alive.current || request !== listRequest.current) return;
         if (!body || !Array.isArray(body.members)) throw new Error("shape");
         const patch = { members: body.members };
         if (selectedRef.current !== null && !body.members.some((m) => m.id === selectedRef.current)) {
@@ -345,21 +412,36 @@ function MemberSelector() {
           patch.selectedId = null;
         }
         setMemberState(patch);
-        setStatus(null);
-      })
+        if (stored) stored();
+      });
+  };
+
+  const load = () => {
+    return fetchList(() => setStatus(null))
       .catch(() => {
         if (alive.current) setStatus({ kind: "load" });
       });
   };
 
+  // After an add, a quiet reload puts the list back in household order. It leaves the message alone, a failure keeps the
+  // list as it is, and the caller waits for it so the add stays in flight until the list is back in order.
+  const refresh = () => fetchList().catch(() => {});
+
   useEffect(() => {
     alive.current = true;
     // A reaction icon asks for the prompt message; a load error stays, since "Try again" is then the focus target.
     memberStore.prompt = () => setStatus((s) => (s !== null && s.kind === "load" ? s : { kind: "prompt" }));
+    // A reaction icon with no one chosen opens the form like "Introduce yourself"; its field then takes the focus.
+    memberStore.openForm = () => {
+      promptFocus.current = true;
+      openForm();
+    };
     load();
     return () => {
       alive.current = false;
       memberStore.prompt = null;
+      memberStore.openForm = null;
+      memberStore.busy = false;
     };
   }, []);
 
@@ -367,48 +449,53 @@ function MemberSelector() {
     selectedRef.current = member.id;
     saveMember(member.id);
     setMemberState({ selectedId: member.id });
-    setChanging(false);
     setFormOpen(false);
     setName("");
+    setOpen(false);
+    setActive(null);
     setStatus({ kind: "using", member });
     focusNext.current = ".member-change";
   };
 
   const retry = () => {
-    inFlight.current = true;
+    setFlight(true);
     setBusy(true);
     load().then(() => {
-      inFlight.current = false;
+      setFlight(false);
       if (alive.current) setBusy(false);
     });
   };
 
-  const change = () => {
-    setChanging(true);
-    setStatus(null);
-    focusNext.current = members.length > 0 ? '.member-choice[aria-pressed="true"]' : ".member-introduce";
-  };
-
-  const introduce = () => {
+  // "Introduce yourself" and "Not you?" open the form with an empty field; whoever is chosen stays chosen.
+  const openForm = () => {
     setFormOpen(true);
+    setName("");
+    setOpen(false);
+    setActive(null);
     setStatus(null);
     focusNext.current = "#member-name";
   };
 
-  // Closes the form: clears the field and any message, and puts focus back on "Introduce yourself".
+  // Closes the form: clears the field and any message, and puts focus back on the link that opened it.
   const cancel = () => {
     if (inFlight.current) return;
+    const { members: list, selectedId: id } = memberStore.state;
+    const chosen = list !== null && list.some((m) => m.id === id);
     setFormOpen(false);
     setName("");
+    setOpen(false);
+    setActive(null);
     setStatus(null);
-    focusNext.current = ".member-introduce";
+    focusNext.current = chosen ? ".member-change" : ".member-introduce";
   };
 
   const submit = (event) => {
     event.preventDefault();
     if (inFlight.current) return;
-    inFlight.current = true;
+    setFlight(true);
     setBusy(true);
+    setOpen(false);
+    setActive(null);
     fetch("/api/members", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -421,10 +508,19 @@ function MemberSelector() {
           const member = { id: body.id, displayName: body.displayName };
           setMemberState({ members: withMember(memberStore.state.members, member) });
           select(member);
-        } else if (code === 409 && body && body.member && typeof body.member.id === "string") {
+          return refresh();
+        } else if (
+          code === 409 &&
+          body &&
+          body.member &&
+          typeof body.member.id === "string" &&
+          typeof body.member.displayName === "string"
+        ) {
+          // The name is taken: choose the member who has it, even one this page's list hasn't seen.
           const member = { id: body.member.id, displayName: body.member.displayName };
           setMemberState({ members: withMember(memberStore.state.members, member) });
-          setStatus({ kind: "taken", member });
+          select(member);
+          return refresh();
         } else {
           setStatus({ kind: "failed" });
         }
@@ -433,27 +529,40 @@ function MemberSelector() {
         if (alive.current) setStatus({ kind: "failed" });
       })
       .then(() => {
-        inFlight.current = false;
+        setFlight(false);
         if (alive.current) setBusy(false);
       });
   };
 
   const current = members === null ? null : members.find((m) => m.id === selectedId) || null;
+  const rows = members === null ? [] : memberSuggestions(members, name);
+  const listShown = formOpen && open && !busy && rows.length > 0;
+  const onKeyDown = (event) => {
+    if (event.key === "ArrowUp" && listShown) {
+      event.preventDefault();
+      setActive(active === null ? 0 : (active + 1) % rows.length);
+    } else if (event.key === "ArrowDown" && listShown) {
+      event.preventDefault();
+      setActive(active === null || active === 0 ? rows.length - 1 : active - 1);
+    } else if (event.key === "Enter" && listShown && active !== null) {
+      event.preventDefault();
+      select(rows[active]);
+    } else if (event.key === "Escape") {
+      if (listShown) {
+        event.preventDefault();
+        setOpen(false);
+        setActive(null);
+      } else if (!inFlight.current) {
+        cancel();
+      }
+    }
+  };
   let message = null;
   if (status !== null) {
     if (status.kind === "using") message = <p className="visually-hidden">Hi, {status.member.displayName}!</p>;
     else if (status.kind === "prompt") message = <p className="member-message">Choose who you are to rate meals.</p>;
     else if (status.kind === "failed") message = <p className="member-message">Couldn't add your name. Try again.</p>;
-    else if (status.kind === "taken") {
-      message = (
-        <p className="member-message">
-          That name is already in use.{" "}
-          <button type="button" className="member-link member-taken" disabled={busy} onClick={() => select(status.member)}>
-            Choose {status.member.displayName}
-          </button>
-        </p>
-      );
-    } else {
+    else {
       message = (
         <p className="member-message">
           Couldn't load household members.{" "}
@@ -465,77 +574,76 @@ function MemberSelector() {
     }
   }
   let body = null;
-  if (members !== null && current !== null && !changing) {
+  if (members !== null && formOpen) {
+    body = (
+      <form className="member-form" noValidate onSubmit={submit}>
+        <label className="choice-label member-field-label" htmlFor="member-name">
+          Your name
+        </label>
+        <div className="member-combo">
+          <input
+            id="member-name"
+            className="member-input"
+            type="text"
+            autoComplete="off"
+            required
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={listShown ? "true" : "false"}
+            aria-controls="member-suggestions"
+            aria-activedescendant={listShown && active !== null ? "member-option-" + rows[active].id : undefined}
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+              setActive(null);
+              setOpen(!inFlight.current);
+            }}
+            onBlur={() => {
+              setOpen(false);
+              setActive(null);
+            }}
+            onKeyDown={onKeyDown}
+          />
+          {listShown && (
+            <ul id="member-suggestions" className="member-suggestions" role="listbox" aria-label="Household members">
+              {rows.map((m, i) => (
+                <li
+                  key={m.id}
+                  id={"member-option-" + m.id}
+                  className="member-option"
+                  role="option"
+                  aria-selected={i === active ? "true" : "false"}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => select(m)}
+                >
+                  {markedName(m.displayName, name)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <button type="submit" className="member-link member-add" disabled={busy}>
+          Add
+        </button>
+        <button type="button" className="member-link member-cancel" disabled={busy} onClick={cancel}>
+          Cancel
+        </button>
+      </form>
+    );
+  } else if (members !== null && current !== null) {
     body = (
       <p className="member-greeting">
         Hi, <span className="member-name">{current.displayName}</span>!{" "}
-        <button type="button" className="member-link member-change" disabled={busy} onClick={change}>
-          Not {current.displayName}?
+        <button type="button" className="member-link member-change" disabled={busy} onClick={openForm}>
+          Not you?
         </button>
       </p>
     );
   } else if (members !== null) {
     body = (
-      <>
-        {(members.length > 0 || !formOpen) && (
-          <div className="member-choose">
-            {members.length > 0 && (
-              <div className="member-group" role="group" aria-labelledby="member-label">
-                <span id="member-label" className="choice-label member-label">
-                  You are
-                </span>
-                {members.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className="member-choice"
-                    aria-pressed={current !== null && m.id === current.id ? "true" : "false"}
-                    disabled={busy}
-                    onClick={() => select(m)}
-                  >
-                    {m.displayName}
-                  </button>
-                ))}
-              </div>
-            )}
-            {members.length > 0 && !formOpen && (
-              <span className="member-dot" aria-hidden="true">
-                ·
-              </span>
-            )}
-            {!formOpen && (
-              <button type="button" className="member-link member-introduce" disabled={busy} onClick={introduce}>
-                Introduce yourself
-              </button>
-            )}
-          </div>
-        )}
-        {formOpen && (
-          <form className="member-form" noValidate onSubmit={submit}>
-            <label className="choice-label member-field-label" htmlFor="member-name">
-              Your name
-            </label>
-            <input
-              id="member-name"
-              className="member-input"
-              type="text"
-              autoComplete="off"
-              required
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !inFlight.current) cancel();
-              }}
-            />
-            <button type="submit" className="member-link member-add" disabled={busy}>
-              Add
-            </button>
-            <button type="button" className="member-link member-cancel" disabled={busy} onClick={cancel}>
-              Cancel
-            </button>
-          </form>
-        )}
-      </>
+      <button type="button" className="member-link member-introduce" disabled={busy} onClick={openForm}>
+        Introduce yourself
+      </button>
     );
   }
   const shown = status !== null && status.kind !== "using";
@@ -673,17 +781,14 @@ function DaySummary({ meals }) {
   );
 }
 
-// Moves focus to the footer's member selector: its first choice, else Introduce yourself, else Try again.
-// With none of them on the page yet, the selector is scrolled into view and the request waits for one.
+// Brings the footer's member selector to the name field: focuses the field if the form is open, else opens the form and
+// focuses its field, else (after a load error) focuses Try again. While none of that is possible yet (loading, or a request
+// in flight), the selector is scrolled into view and the request waits.
 function focusMemberSelector(event) {
   const section = document.querySelector("section.member");
   if (section === null) return;
-  const target =
-    section.querySelector(".member-choice") ||
-    section.querySelector(".member-introduce") ||
-    section.querySelector(".member-retry");
   scrollToMemberSelector(section);
-  if (target && !target.disabled) focusPrompted(target);
+  if (memberPromptAvailable(section)) runMemberPrompt(section);
   else memberStore.focusPending = event.currentTarget;
 }
 

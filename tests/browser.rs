@@ -6171,7 +6171,7 @@ fn shopping_ticks_make_no_request() {
     h.open_monday();
     // The member selector's own list request (feature 22) has finished before the baseline.
     h.wait_for(
-        "document.querySelector('.member-choose, .member-greeting, .member-retry') !== null",
+        "document.querySelector('.member-introduce, .member-greeting, .member-retry') !== null",
     );
     let before = h.requested_urls().len();
     for text in [GINGER, "1 cucumber", "Skyr (400g)", GINGER, "Dish soap"] {
@@ -6903,7 +6903,7 @@ fn keep_awake_makes_no_request() {
     h.wait_for("window.__wake.held() === 1");
     // The member selector's own list request (feature 22) has finished before the baseline.
     h.wait_for(
-        "document.querySelector('.member-choose, .member-greeting, .member-retry') !== null",
+        "document.querySelector('.member-introduce, .member-greeting, .member-retry') !== null",
     );
     let before = h.requested_urls().len();
     h.choose_awake("off");
@@ -7208,10 +7208,10 @@ const BROKEN_MEMBER_STORAGE: &str = "(() => { for (const m of ['getItem', 'setIt
       if (k === 'sous-member') throw new Error('storage unavailable'); return o.call(this, k, v); }; } })();";
 
 impl Harness {
-    /// Wait until the selector has either its list or its load error.
+    /// Wait until the selector has either its link, its greeting or its load error.
     fn member_ready(&self) {
         self.wait_for(
-            "document.querySelector('.member-choose, .member-greeting, .member-retry') !== null",
+            "document.querySelector('.member-introduce, .member-greeting, .member-retry') !== null",
         );
     }
 
@@ -7219,7 +7219,7 @@ impl Harness {
         self.text(".member-status")
     }
 
-    /// The greeting line's text, e.g. "Hi, Ana! Not Ana?".
+    /// The greeting line's text, e.g. "Hi, Ana! Not you?".
     fn member_greeting(&self) -> String {
         self.text(".member-greeting")
     }
@@ -7235,15 +7235,68 @@ impl Harness {
             .to_string()
     }
 
-    /// Click "Introduce yourself", wait for the field to take focus, type `name`.
-    fn type_member_name(&self, name: &str) {
-        self.click(".member-introduce");
+    /// Open the form ("Not you?" when someone is chosen, else "Introduce yourself") and wait for the field to take focus.
+    fn open_member_form(&self) {
+        // Clicked from the page: a real click after a CDP Escape key press finds no node in this driver.
+        if self.count(".member-change") > 0 {
+            self.js("document.querySelector('.member-change').click()");
+        } else if self.count(".member-introduce") > 0 {
+            self.js("document.querySelector('.member-introduce').click()");
+        } else {
+            // The form is already open: put the cursor in its field.
+            self.js("document.getElementById('member-name').focus()");
+        }
         self.wait_for("document.activeElement === document.getElementById('member-name')");
+    }
+
+    /// Open the form, then type `name` into the field.
+    fn type_member_name(&self, name: &str) {
+        self.open_member_form();
         self.tab.type_str(name).unwrap();
         self.wait_for(&format!(
             "document.getElementById('member-name').value === {}",
             serde_json::to_string(name).unwrap()
         ));
+    }
+
+    /// The suggestion rows' texts in DOM order (the best match first).
+    fn options(&self) -> Vec<String> {
+        self.texts(".member-option")
+    }
+
+    /// Wait until the suggestion rows read exactly `names` in DOM order (none: no list).
+    fn wait_options(&self, names: &[&str]) {
+        self.wait_for(&format!(
+            "JSON.stringify([...document.querySelectorAll('.member-option')].map(o => o.textContent)) === {}",
+            serde_json::to_string(&serde_json::to_string(names).unwrap()).unwrap()
+        ));
+    }
+
+    /// The field's `aria-activedescendant`, or null when absent.
+    fn active_option(&self) -> serde_json::Value {
+        self.js("document.getElementById('member-name').getAttribute('aria-activedescendant')")
+    }
+
+    /// The text of the active row (`aria-selected=true`), or null.
+    fn selected_option(&self) -> serde_json::Value {
+        self.js(
+            "(() => { const o = document.querySelector('.member-option[aria-selected=true]'); \
+                 return o === null ? null : o.textContent; })()",
+        )
+    }
+
+    /// Choose the household member `name` the way a person does: type it and click its suggestion.
+    fn choose_member(&self, name: &str) {
+        self.type_member_name(name);
+        self.wait_for(&format!(
+            "[...document.querySelectorAll('.member-option')].some(o => o.textContent === {})",
+            serde_json::to_string(name).unwrap()
+        ));
+        self.js(&format!(
+            "[...document.querySelectorAll('.member-option')].find(o => o.textContent === {}).click()",
+            serde_json::to_string(name).unwrap()
+        ));
+        self.wait_using(name);
     }
 
     /// The server's list, as `(id, displayName)` pairs.
@@ -7293,8 +7346,7 @@ fn member_selection_announcement_is_not_shown_twice() {
         .path("/2026-10-28")
         .launch();
     h.member_ready();
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     assert_eq!(h.visible_using_count(), 1);
     assert_eq!(h.member_status(), "Hi, Ana!");
     assert_eq!(
@@ -7302,8 +7354,6 @@ fn member_selection_announcement_is_not_shown_twice() {
         "status"
     );
 
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-introduce') !== null");
     h.type_member_name("Cleo");
     h.press("Enter");
     h.wait_using("Cleo");
@@ -7315,17 +7365,14 @@ fn member_selection_announcement_is_not_shown_twice() {
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn member_cancel_closes_the_form() {
-    let h = Opts::new()
-        .mcp()
-        .sql(&members_sql())
-        .path("/2026-10-28")
-        .launch();
+    let h = Opts::new().sql(&members_sql()).path("/2026-10-28").launch();
     h.member_ready();
-    h.type_member_name("ana");
+    h.type_member_name("Cleo");
     assert_eq!(h.texts(".member-form button"), ["Add", "Cancel"]);
-    // A duplicate message is open too: Cancel clears it with the form.
+    // A failed add (this router has no write configuration) leaves a message: Cancel clears it with the form.
     h.click(".member-add");
-    h.wait_for("document.querySelector('.member-taken') !== null");
+    h.wait_for("document.querySelector('.member-status').textContent !== ''");
+    h.wait_for("document.querySelector('.member-cancel').disabled === false");
     h.click(".member-cancel");
     h.wait_for("document.querySelector('.member-form') === null");
     assert_eq!(h.member_status(), "");
@@ -7364,33 +7411,34 @@ fn member_escape_closes_the_form() {
 fn member_empty_list_shows_no_placeholder() {
     let h = Opts::new().mcp().path("/2026-10-28").launch();
     h.member_ready();
-    assert_eq!(h.count(".member-empty, .member-group, .member-dot"), 0);
+    assert_eq!(
+        h.count(".member-empty, .member-suggestions, .member-form"),
+        0
+    );
     assert_eq!(
         h.js("document.querySelector('.member').textContent.includes('No one')"),
         false
     );
     assert_eq!(h.texts(".member-introduce"), ["Introduce yourself"]);
-    assert_eq!(h.count(".member-label"), 0);
 }
 
-/// (d) The selected state greets by name and "Not <name>?" returns to the choices.
+/// (d) The selected state greets by name and "Not you?" opens the form.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn member_selected_state_greets_and_offers_not_you() {
     let h = Opts::new().sql(&members_sql()).path("/2026-10-28").launch();
     h.member_ready();
-    h.click(".member-choice");
-    h.wait_using("Ana");
-    assert_eq!(h.member_greeting(), "Hi, Ana! Not Ana?");
-    assert_eq!(h.texts(".member-change"), ["Not Ana?"]);
+    h.choose_member("Ana");
+    assert_eq!(h.member_greeting(), "Hi, Ana! Not you?");
+    assert_eq!(h.texts(".member-change"), ["Not you?"]);
     assert_eq!(
         h.js("document.querySelector('.member').textContent.includes('Using Sous as')"),
         false
     );
     h.click(".member-change");
-    h.wait_for("document.querySelector('.member-choice') !== null");
-    assert_eq!(h.text(".member-label"), "You are");
-    assert_eq!(h.texts(".member-choice"), ["Ana", "Ben"]);
+    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    assert_eq!(h.js("document.getElementById('member-name').value"), "");
+    assert_eq!(h.count(".member-choice, .member-group"), 0);
 }
 
 /// Footer children of every page kind: the selector is after the Household link and before the theme row,
@@ -7401,9 +7449,8 @@ fn member_selector_is_in_every_footer_and_empty_state_reads_right() {
     let h = Opts::new().mcp().path("/2026-10-28").launch();
     h.member_ready();
     // Empty list: the words, one live region that is empty, the page still works with no selection.
-    assert_eq!(h.count(".member-label"), 0);
     assert_eq!(h.texts(".member-introduce"), ["Introduce yourself"]);
-    assert_eq!(h.count(".member-group, .member-dot, .member-form"), 0);
+    assert_eq!(h.count(".member-suggestions, .member-form"), 0);
     assert_eq!(h.member_status(), "");
     assert_eq!(h.stored_member(), serde_json::Value::Null);
     assert_eq!(h.heading(), "Wednesday, October 28");
@@ -7472,44 +7519,39 @@ fn member_choice_by_keyboard_persists_without_navigation() {
         h.js("document.querySelector('.member-status').hasAttribute('aria-live')"),
         false
     );
-    assert_eq!(h.text(".member-label"), "You are");
-    assert_eq!(h.texts(".member-choice"), ["Ana", "Ben"]);
     assert_eq!(h.count(".member-empty"), 0);
-    // Accessible names are the display names.
-    assert_eq!(
-        h.js("[...document.querySelectorAll('.member-group > button')].map(b => b.textContent)"),
-        serde_json::json!(["Ana", "Ben"])
-    );
+    assert_eq!(h.texts(".member button"), ["Introduce yourself"]);
     assert_eq!(h.stored_member(), serde_json::Value::Null);
 
     h.js("window.__marker = 'alive'");
     let url = h.js("location.href");
-    h.tab_to(".member-choice");
-    assert_eq!(h.text(".member-choice"), "Ana");
+    // The keyboard alone: open the form, type, pick the suggestion with the arrow and Enter.
+    h.tab_to(".member-introduce");
+    h.press("Enter");
+    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    h.tab.type_str("an").unwrap();
+    h.wait_options(&["Ana"]);
+    h.press("ArrowUp");
+    h.wait_for("document.getElementById('member-name').hasAttribute('aria-activedescendant')");
     h.press("Enter");
     h.wait_using("Ana");
-    assert_eq!(h.member_greeting(), "Hi, Ana! Not Ana?");
+    assert_eq!(h.member_greeting(), "Hi, Ana! Not you?");
     assert_eq!(h.member_status(), "Hi, Ana!");
     assert_eq!(h.stored_member(), serde_json::json!(ANA));
     assert_eq!(h.js("location.href"), url);
     assert_eq!(h.js("window.__marker"), "alive");
     assert!(h.active_class().contains("member-change"));
-    assert_eq!(
-        h.count(".member-choose, .member-introduce, .member-form"),
-        0
-    );
+    assert_eq!(h.count(".member-introduce, .member-form"), 0);
 
-    // Change returns to the choices with the current name focused; Space chooses Ben.
+    // "Not you?" opens the form with the field focused; Ana stays chosen until Ben is.
     h.press("Enter");
-    h.wait_for("document.querySelector('.member-choice') !== null");
-    assert_eq!(h.text(".member-label"), "You are");
-    assert!(h.active_class().contains("member-choice"));
-    assert_eq!(h.text(".member-choice:focus"), "Ana");
-    // Storage is left alone until a new choice is made.
+    h.wait_for("document.activeElement === document.getElementById('member-name')");
     assert_eq!(h.stored_member(), serde_json::json!(ANA));
-    h.press("Tab");
-    assert_eq!(h.text(".member-choice:focus"), "Ben");
-    h.press(" ");
+    h.tab.type_str("be").unwrap();
+    h.wait_options(&["Ben"]);
+    h.press("ArrowUp");
+    h.wait_for("document.getElementById('member-name').hasAttribute('aria-activedescendant')");
+    h.press("Enter");
     h.wait_using("Ben");
     assert_eq!(h.stored_member(), serde_json::json!(BEN));
     assert_eq!(h.member_status(), "Hi, Ben!");
@@ -7523,7 +7565,7 @@ fn member_choice_by_keyboard_persists_without_navigation() {
     h.js("localStorage.removeItem('sous-member')");
     h.goto_page("/2026-10-28");
     h.member_ready();
-    assert_eq!(h.text(".member-label"), "You are");
+    assert_eq!(h.texts(".member button"), ["Introduce yourself"]);
 }
 
 #[test]
@@ -7547,7 +7589,7 @@ fn member_introduction_selects_the_new_member() {
     // Enter submits.
     h.press("Enter");
     h.wait_using("Cleo");
-    assert_eq!(h.member_greeting(), "Hi, Cleo! Not Cleo?");
+    assert_eq!(h.member_greeting(), "Hi, Cleo! Not you?");
     assert_eq!(h.member_status(), "Hi, Cleo!");
     assert_eq!(h.count(".member-form"), 0);
     assert!(h.active_class().contains("member-change"));
@@ -7561,46 +7603,67 @@ fn member_introduction_selects_the_new_member() {
     assert_eq!(h.pathname(), "/2026-10-28");
     assert_eq!(h.js("window.__marker"), "alive");
 
-    // The new member is in the local list, and the field starts empty next time.
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-choice') !== null");
-    assert_eq!(h.texts(".member-choice"), ["Ana", "Ben", "Cleo"]);
-    h.click(".member-introduce");
-    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    // The new member is in the local list (suggested like anyone), and the field starts empty next time.
+    h.open_member_form();
     assert_eq!(h.js("document.getElementById('member-name').value"), "");
+    h.tab.type_str("cleo").unwrap();
+    h.wait_options(&["Cleo"]);
 }
 
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
-fn member_duplicate_name_offers_the_existing_member() {
+fn member_existing_name_chooses_the_member() {
     let h = Opts::new()
         .mcp()
         .sql(&members_sql())
         .path("/2026-10-28")
         .launch();
     h.member_ready();
+    // (a) Ana is on the page's list: "ana" + Add chooses her, with no message and no new member.
     h.type_member_name("ana");
     h.click(".member-add");
-    h.wait_for("document.querySelector('.member-taken') !== null");
-    assert_eq!(
-        h.texts(".member-status p"),
-        ["That name is already in use. Choose Ana"]
-    );
-    assert_eq!(h.texts(".member-taken"), ["Choose Ana"]);
-    assert_eq!(h.member_status(), "That name is already in use. Choose Ana");
-    assert!(
-        h.js("document.querySelector('.member-status').classList.contains('is-shown')") == true
-    );
-    assert_eq!(h.count(".member-form"), 1);
-    assert_eq!(h.js("document.getElementById('member-name').value"), "ana");
-    assert_eq!(h.stored_member(), serde_json::Value::Null);
-    assert_eq!(h.server_members().len(), 2);
-    h.click(".member-taken");
     h.wait_using("Ana");
     assert_eq!(h.stored_member(), serde_json::json!(ANA));
-    assert_eq!(h.count(".member-form, .member-taken"), 0);
     assert_eq!(h.member_status(), "Hi, Ana!");
+    assert_eq!(h.count(".member-form, .member-taken"), 0);
+    assert_eq!(
+        h.js("document.querySelector('.member').textContent.includes('already in use')"),
+        false
+    );
     assert!(h.active_class().contains("member-change"));
+    assert_eq!(h.server_members().len(), 2);
+
+    // (b) A member the page's list has not seen: the 409 body names them, and Add chooses them.
+    h.js(
+        "fetch('/api/members', { method: 'POST', headers: { 'Content-Type': 'application/json' }, \
+          body: JSON.stringify({ displayName: 'Dara' }) })",
+    );
+    let mut dara = None;
+    for _ in 0..100 {
+        dara = h.server_members().into_iter().find(|(_, n)| n == "Dara");
+        if dara.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let dara = dara.expect("Dara added on the server");
+    assert_eq!(h.server_members().len(), 3);
+    h.type_member_name("dARA");
+    // The page does not know Dara: there is nothing to suggest.
+    assert_eq!(h.options(), Vec::<String>::new());
+    h.click(".member-add");
+    h.wait_using("Dara");
+    assert_eq!(h.stored_member(), serde_json::json!(dara.0));
+    assert_eq!(h.member_greeting(), "Hi, Dara! Not you?");
+    assert_eq!(h.member_status(), "Hi, Dara!");
+    assert_eq!(
+        h.js("document.querySelector('.member').textContent.includes('already in use')"),
+        false
+    );
+    assert_eq!(h.server_members().len(), 3);
+    // Dara is now on the page's list, suggested like anyone.
+    h.type_member_name("dar");
+    h.wait_options(&["Dara"]);
 }
 
 #[test]
@@ -7628,8 +7691,7 @@ fn member_add_failure_keeps_the_form_and_the_name() {
         .path("/2026-10-28")
         .launch();
     h.member_ready();
-    h.click(".member-introduce");
-    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    h.open_member_form();
     h.press("Enter");
     h.wait_for("document.querySelector('.member-status').textContent !== ''");
     assert_eq!(h.member_status(), "Couldn't add your name. Try again.");
@@ -7644,9 +7706,8 @@ fn member_saved_id_missing_from_the_list_is_removed() {
     h.js("localStorage.setItem('sous-member', '000000c1-0000-4000-8000-0000000000ff')");
     h.goto_page("/2026-10-28");
     h.member_ready();
-    assert_eq!(h.text(".member-label"), "You are");
+    assert_eq!(h.texts(".member button"), ["Introduce yourself"]);
     assert_eq!(h.stored_member(), serde_json::Value::Null);
-    assert_eq!(h.texts(".member-choice"), ["Ana", "Ben"]);
     assert_eq!(h.member_status(), "");
 }
 
@@ -7659,9 +7720,9 @@ fn member_list_failure_keeps_the_page_and_the_stored_choice_until_retry() {
     h.add_init_script(FAIL_FIRST_LIST);
     h.goto_page("/2026-10-28");
     h.wait_for("document.querySelector('.member-retry') !== null");
-    // Neither label nor choices; the message and its link live in the region.
+    // Neither a link nor a greeting; the message and its link live in the region.
     assert_eq!(
-        h.count(".member-label, .member-choose, .member-introduce, .member-greeting"),
+        h.count(".member-introduce, .member-greeting, .member-form"),
         0
     );
     assert_eq!(
@@ -7700,20 +7761,14 @@ fn member_selection_works_when_storage_is_unavailable() {
     h.add_init_script(BROKEN_MEMBER_STORAGE);
     h.goto_page("/2026-10-28");
     h.member_ready();
-    assert_eq!(h.text(".member-label"), "You are");
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    assert_eq!(h.texts(".member button"), ["Introduce yourself"]);
+    h.choose_member("Ana");
     assert_eq!(h.member_status(), "Hi, Ana!");
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-choice') !== null");
-    h.tab.find_elements(".member-choice").unwrap()[1]
-        .click()
-        .unwrap();
-    h.wait_using("Ben");
+    h.choose_member("Ben");
     // Nothing persists across a reload.
     h.goto_page("/2026-10-28");
     h.member_ready();
-    assert_eq!(h.text(".member-label"), "You are");
+    assert_eq!(h.texts(".member button"), ["Introduce yourself"]);
 }
 
 #[test]
@@ -7734,8 +7789,30 @@ fn member_buttons_are_disabled_while_a_request_is_in_flight() {
     assert_eq!(
         h.js(
             "(() => { const b = [...document.querySelectorAll('.member button')]; \
-              return b.length === 4 && b.every(x => x.disabled); })()"
+              return b.length === 2 && b.every(x => x.classList.contains('member-link') && x.disabled); })()"
         ),
+        true
+    );
+    // The field is not disabled. Typing a draft that matches a member opens no list, and Escape does nothing.
+    h.js("document.getElementById('member-name').focus()");
+    assert_eq!(
+        h.js("document.getElementById('member-name').disabled"),
+        false
+    );
+    for _ in 0..4 {
+        h.press("Backspace");
+    }
+    h.tab.type_str("an").unwrap();
+    h.wait_for("document.getElementById('member-name').value === 'an'");
+    assert_eq!(h.count(".member-suggestions"), 0);
+    assert_eq!(
+        h.js("document.getElementById('member-name').getAttribute('aria-expanded')"),
+        "false"
+    );
+    h.press("Escape");
+    assert_eq!(h.count(".member-form"), 1);
+    assert_eq!(
+        h.js("document.activeElement === document.getElementById('member-name')"),
         true
     );
     h.js("window.__release()");
@@ -7744,32 +7821,21 @@ fn member_buttons_are_disabled_while_a_request_is_in_flight() {
         h.js("[...document.querySelectorAll('.member button')].some(x => x.disabled)"),
         false
     );
-    // The same holds for Change, the duplicate's button and Try again.
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-introduce') !== null");
-    h.click(".member-introduce");
-    h.wait_for("document.activeElement === document.getElementById('member-name')");
-    h.tab.type_str("ana").unwrap();
-    h.js("window.__hold = false");
-    h.click(".member-add");
-    h.wait_for("document.querySelector('.member-taken') !== null");
+    // Adding an existing name in flight: every link is disabled, and the 409 chooses Ana.
+    h.type_member_name("ana");
     h.js("window.__hold = true");
-    h.click(".member-add");
+    h.js("document.querySelector('.member-add').click()");
     h.wait_for("document.querySelector('.member-add').disabled");
-    assert_eq!(
-        h.js("document.querySelector('.member-taken').disabled"),
-        true
-    );
-    // Cancel is disabled too, and Escape in the field does nothing while the request is in flight.
     assert_eq!(
         h.js("document.querySelector('.member-cancel').disabled"),
         true
     );
-    h.js("document.getElementById('member-name').focus()");
-    h.press("Escape");
-    assert_eq!(h.count(".member-form"), 1);
     h.js("window.__release()");
-    h.wait_for("document.querySelector('.member-add').disabled === false");
+    h.wait_using("Ana");
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.member button')].some(x => x.disabled)"),
+        false
+    );
 }
 
 #[test]
@@ -7780,10 +7846,11 @@ fn member_names_render_as_text() {
         .path("/2026-10-28")
         .launch();
     h.member_ready();
-    assert_eq!(h.texts(".member-choice"), [XSS_NAME]);
+    h.type_member_name(XSS_NAME);
+    h.wait_options(&[XSS_NAME]);
     assert_eq!(h.count(".member b, .member script"), 0);
     assert_eq!(h.js("window.pwned === undefined"), true);
-    h.click(".member-choice");
+    h.js("document.querySelector('.member-option').click()");
     h.wait_for("document.querySelector('.member-greeting .member-name') !== null");
     assert_eq!(h.text(".member-name"), XSS_NAME);
     assert_eq!(h.member_status(), format!("Hi, {XSS_NAME}!"));
@@ -7825,39 +7892,23 @@ fn member_selector_fits_320px_with_a_long_name() {
             );
         }
     };
-    // The names hold the long name.
-    assert_eq!(h.texts(".member-choice").len(), 3);
     fits("unselected");
-    // Ana chosen, then "Not Ana?": the names again, Ana pressed.
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     fits("selected short");
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-choice[aria-pressed=true]') !== null");
-    fits("not Ana");
-    // The form.
+    // The form, then the long name: the suggestion row wraps inside the column.
     h.type_member_name(&long_member_name());
     fits("form");
-    // The long name exists already: the message offers it in a link as long as the name.
-    h.click(".member-add");
-    h.wait_for("document.querySelector('.member-taken') !== null");
-    fits("taken");
+    h.wait_options(&[long_member_name().as_str()]);
+    fits("list");
+    // The long name is on the list: choosing it greets with the long name, wrapped.
+    h.js("document.querySelector('.member-option').click()");
+    h.wait_using(&long_member_name());
+    fits("selected");
     // A failed add (a blank name is refused).
-    h.click(".member-cancel");
-    h.wait_for("document.querySelector('.member-form') === null");
-    h.click(".member-introduce");
-    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    h.open_member_form();
     h.press("Enter");
     h.wait_for("document.querySelector('.member-status').textContent.startsWith('Couldn')");
     fits("failed add");
-    // The selected state with the long name.
-    h.click(".member-cancel");
-    h.wait_for("document.querySelector('.member-form') === null");
-    h.tab.find_elements(".member-choice").unwrap()[2]
-        .click()
-        .unwrap();
-    h.wait_using(&long_member_name());
-    fits("selected");
 
     // The load error.
     let h = Opts::new()
@@ -7892,8 +7943,7 @@ fn member_selection_is_not_sent_with_other_requests() {
     h.add_init_script(RECORD_REQUESTS);
     h.goto_page("/2026-10-28");
     h.member_ready();
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     // The day page, another day, and the profile editor with a save.
     h.step_day("Next day", "/2026-10-29");
     h.member_ready();
@@ -7931,18 +7981,14 @@ fn visual_capture_022() {
             h.use_theme(&t);
             h.capture(width, &format!("member-unselected-{}", t.scheme));
         }
-        h.click(".member-introduce");
-        h.wait_for("document.activeElement === document.getElementById('member-name')");
-        h.tab.type_str("Cleo").unwrap();
+        h.type_member_name("Cleo");
         for t in [LIGHT, DARK] {
             h.use_theme(&t);
             h.capture(width, &format!("member-form-{}", t.scheme));
         }
-        h.js("document.getElementById('member-name').blur()");
-        h.tab.find_elements(".member-choice").unwrap()[2]
-            .click()
-            .unwrap();
-        h.wait_using(&long_member_name());
+        h.press("Escape");
+        h.wait_for("document.querySelector('.member-form') === null");
+        h.choose_member(&long_member_name());
         for t in [LIGHT, DARK] {
             h.use_theme(&t);
             h.capture(width, &format!("member-selected-{}", t.scheme));
@@ -8068,17 +8114,9 @@ impl Harness {
         self.js("window.__writes").as_u64().unwrap()
     }
 
-    /// Use the footer to choose the member called `name` (opening the choices first when needed).
+    /// Use the footer to choose the member called `name` (opening the form first when needed).
     fn footer_choose(&self, name: &str) {
-        if self.count(".member-change") > 0 {
-            self.click(".member-change");
-        }
-        self.wait_for("document.querySelector('.member-choice') !== null");
-        self.js(&format!(
-            "[...document.querySelectorAll('.member-choice')].find(b => b.textContent === {}).click()",
-            serde_json::to_string(name).unwrap()
-        ));
-        self.wait_using(name);
+        self.choose_member(name);
     }
 
     fn disabled_buttons(&self, index: usize) -> Vec<bool> {
@@ -8219,13 +8257,12 @@ fn reaction_prompt_leads_to_the_member_selector() {
     h.js("window.__marker = 'alive'");
 
     h.click(".reaction-like");
-    h.wait_for("document.activeElement.classList.contains('member-choice')");
-    assert_eq!(h.text(".member-choice:focus"), "Ana");
-    // The selector is scrolled into view (smoothly, so wait for it).
-    h.wait_for(
-        "(() => { const r = document.querySelector('.member').getBoundingClientRect(); \
-          return r.top >= 0 && r.bottom <= window.innerHeight; })()",
-    );
+    // The form opens with its field focused, and the selector is scrolled into view (smoothly, so wait for it).
+    h.assert_prompted("icon");
+    h.tab.type_str("ana").unwrap();
+    h.wait_options(&["Ana"]);
+    h.press("ArrowUp");
+    h.wait_for("document.getElementById('member-name').hasAttribute('aria-activedescendant')");
     h.press("Enter");
     h.wait_group("Ana");
     // The heart chosen before Ana was kept and is now saved for her.
@@ -8233,8 +8270,6 @@ fn reaction_prompt_leads_to_the_member_selector() {
     assert_eq!(h.summary_text(0), "Liked by Ana and Ben.");
 
     // Introducing a new member shows that member's controls.
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-introduce') !== null");
     h.type_member_name("Cleo");
     h.press("Enter");
     h.wait_using("Cleo");
@@ -8267,23 +8302,16 @@ fn pending_list_page() -> Harness {
     h
 }
 
-/// The prompt activated before the member list arrives moves focus to the first choice once it renders.
+/// The prompt activated before the member list arrives opens the form and focuses its field once the list renders.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn reaction_prompt_focuses_the_selector_once_the_list_arrives() {
     let h = pending_list_page();
     h.click(".reaction-like");
-    assert_eq!(h.count(".member-choice"), 0);
+    assert_eq!(h.count(".member-introduce, .member-form"), 0);
     h.js("window.__release()");
-    h.wait_for("document.activeElement.classList.contains('member-choice')");
-    assert_eq!(h.text(".member-choice:focus"), "Ana");
     // The outline and the message arrive with the focus, not at the click.
-    assert_eq!(
-        h.js("document.activeElement.hasAttribute('data-prompted')"),
-        true
-    );
-    h.wait_for("document.querySelector('.member-status').classList.contains('is-shown')");
-    assert_eq!(h.member_status(), PROMPT_MESSAGE);
+    h.assert_prompted("list arrived");
 }
 
 /// A pending prompt request is dropped when the user has moved focus elsewhere.
@@ -8294,13 +8322,14 @@ fn reaction_prompt_request_is_dropped_when_focus_moved() {
     h.click(".reaction-dislike");
     h.js("document.querySelector('.meal-toggle').focus()");
     h.js("window.__release()");
-    h.wait_for("document.querySelector('.member-choice') !== null");
+    h.wait_for("document.querySelector('.member-introduce') !== null");
     assert_eq!(
         h.js("document.activeElement.classList.contains('meal-toggle')"),
         true
     );
-    // Neither the outline nor the message follows.
+    // Neither the form, the outline nor the message follows.
     std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(h.count(".member-form"), 0);
     assert_eq!(h.count("[data-prompted]"), 0);
     assert_eq!(h.member_status(), "");
     assert_eq!(h.count(".member-status.is-shown"), 0);
@@ -8342,10 +8371,16 @@ impl Harness {
         day_with(&members_sql(), width, None, &[LOG_PROMPT_CALLS])
     }
 
-    /// Wait until the first name has focus with the standard outline, the prompt message and is in view.
+    /// Wait until the name field has focus in an open form with the standard outline, the prompt message, and is in view.
     fn assert_prompted(&self, what: &str) {
-        self.wait_for("document.activeElement.classList.contains('member-choice')");
-        assert_eq!(self.text(".member-choice:focus"), "Ana", "{what}");
+        self.assert_prompted_at(what, "#member-name");
+        assert_eq!(self.count(".member-form"), 1, "{what}");
+        assert_eq!(self.count(".member-introduce"), 0, "{what}");
+    }
+
+    /// The same for the control matching `target`: the field or "Try again".
+    fn assert_prompted_at(&self, what: &str, target: &str) {
+        self.wait_for(&format!("document.activeElement.matches('{target}')"));
         assert_eq!(
             self.js("document.activeElement.hasAttribute('data-prompted')"),
             true,
@@ -8395,8 +8430,8 @@ fn reaction_prompt_scroll_follows_reduced_motion() {
         serde_json::json!([{ "behavior": "smooth", "block": "center" }])
     );
     assert_eq!(
-        h.js("window.__focuses.filter(f => f.cls.includes('member-choice'))"),
-        serde_json::json!([{ "cls": "member-choice", "preventScroll": true }])
+        h.js("window.__focuses.filter(f => f.cls.includes('member-input'))"),
+        serde_json::json!([{ "cls": "member-input", "preventScroll": true }])
     );
 
     emulate_reduced_motion(&h.tab);
@@ -8408,8 +8443,8 @@ fn reaction_prompt_scroll_follows_reduced_motion() {
         serde_json::json!([{ "behavior": "auto", "block": "center" }])
     );
     assert_eq!(
-        h.js("window.__focuses.filter(f => f.cls.includes('member-choice'))"),
-        serde_json::json!([{ "cls": "member-choice", "preventScroll": true }])
+        h.js("window.__focuses.filter(f => f.cls.includes('member-input'))"),
+        serde_json::json!([{ "cls": "member-input", "preventScroll": true }])
     );
 }
 
@@ -8434,16 +8469,12 @@ fn reaction_prompt_outline_goes_with_focus() {
     h.click(".meal-toggle");
     h.wait_for("document.activeElement.classList.contains('meal-toggle')");
     assert_eq!(h.count("[data-prompted]"), 0);
-    h.js("document.querySelector('.member-choice').focus()");
+    h.js("document.getElementById('member-name').focus()");
     assert_eq!(
-        h.js("document.activeElement.classList.contains('member-choice')"),
+        h.js("document.activeElement === document.getElementById('member-name')"),
         true
     );
     assert_eq!(h.count("[data-prompted]"), 0);
-    assert_eq!(
-        h.js("getComputedStyle(document.activeElement).outlineStyle"),
-        "none"
-    );
 }
 
 /// The message goes when the selector says something else: a choice, or "Introduce yourself".
@@ -8453,16 +8484,17 @@ fn reaction_prompt_message_is_replaced() {
     let h = Harness::prompt_page(375);
     h.click(".reaction-like");
     h.assert_prompted("choose");
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     assert_eq!(h.member_status(), "Hi, Ana!");
     assert_eq!(h.count(".member-message"), 0);
 
     h.reload_as(None, "/2026-10-26");
     h.click(".reaction-dislike");
     h.assert_prompted("introduce");
-    h.click(".member-introduce");
-    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    // Closing the form takes the message with it.
+    h.press("Escape");
+    h.wait_for("document.querySelector('.member-form') === null");
+    assert!(h.active_class().contains("member-introduce"));
     assert_eq!(h.member_status(), "");
     assert_eq!(h.count(".member-status.is-shown"), 0);
 }
@@ -8487,7 +8519,7 @@ impl Harness {
         self.click(".reaction-like");
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(
-            self.js("document.activeElement.classList.contains('member-choice')"),
+            self.js("document.activeElement.id === 'member-name'"),
             false
         );
         assert_eq!(self.count("[data-prompted]"), 0);
@@ -8495,37 +8527,89 @@ impl Harness {
     }
 }
 
-/// The prompt waits while adding a name is in flight, and shows once the add fails and the names are enabled.
+/// The prompt waits while adding a name is in flight, and when the add fails it lands on the field,
+/// with the form still open and the draft kept.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn reaction_prompt_waits_for_a_failed_add() {
-    for (answer, name) in [(500, "Cleo"), (0, "ana")] {
-        let h = day_with(&members_sql(), 375, None, &[HOLD_POST_ANSWER]);
-        h.js(&format!("window.__answer = {answer}"));
-        h.prompt_while_adding(name);
-        h.js("(window.__hold = false, window.__release())");
-        h.wait_for("!document.querySelector('.member-choice').disabled");
-        h.assert_prompted(&format!("answer {answer}"));
-    }
+    let h = day_with(&members_sql(), 375, None, &[HOLD_POST_ANSWER]);
+    h.js("window.__answer = 500");
+    h.prompt_while_adding("Cleo");
+    h.js("(window.__hold = false, window.__release())");
+    h.wait_for("!document.querySelector('.member-add').disabled");
+    h.assert_prompted_at("failed add", "#member-name");
+    assert_eq!(h.count(".member-form"), 1);
+    assert_eq!(h.js("document.getElementById('member-name').value"), "Cleo");
 }
 
-/// The prompt is dropped when the add succeeds: the new member is chosen and nothing is prompted.
+/// The prompt is dropped when the add succeeds, whether it adds a new member (201) or finds an existing one (409):
+/// the member is chosen and nothing is prompted.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn reaction_prompt_is_dropped_by_a_successful_add() {
-    let h = day_with(&members_sql(), 375, None, &[HOLD_POST_ANSWER]);
-    h.prompt_while_adding("Cleo");
-    h.js("(window.__hold = false, window.__release())");
-    h.wait_using("Cleo");
-    h.wait_for("document.activeElement.classList.contains('member-change')");
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(!h.member_status().contains(PROMPT_MESSAGE));
-    assert_eq!(h.count("[data-prompted]"), 0);
-    h.click(".member-change");
-    h.wait_for("document.activeElement.matches('.member-choice[aria-pressed=true]')");
-    assert_eq!(h.text(".member-choice:focus"), "Cleo");
-    assert_eq!(h.count("[data-prompted]"), 0);
-    assert!(!h.member_status().contains(PROMPT_MESSAGE));
+    for name in ["Cleo", "ana"] {
+        let h = day_with(&members_sql(), 375, None, &[HOLD_POST_ANSWER]);
+        h.prompt_while_adding(name);
+        h.js("(window.__hold = false, window.__release())");
+        let chosen = if name == "ana" { "Ana" } else { "Cleo" };
+        h.wait_using(chosen);
+        h.wait_for("document.activeElement.classList.contains('member-change')");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!h.member_status().contains(PROMPT_MESSAGE), "{name}");
+        assert_eq!(h.count("[data-prompted]"), 0, "{name}");
+        h.click(".member-change");
+        h.wait_for("document.activeElement === document.getElementById('member-name')");
+        assert_eq!(h.count("[data-prompted]"), 0, "{name}");
+        assert!(!h.member_status().contains(PROMPT_MESSAGE), "{name}");
+    }
+}
+
+/// With the form open the icon focuses the field; with it closed, it opens the form first; after a load error, "Try again".
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_focuses_the_open_field() {
+    let h = Harness::prompt_page(375);
+    h.open_member_form();
+    h.tab.type_str("Dara").unwrap();
+    h.wait_for("document.getElementById('member-name').value === 'Dara'");
+    h.js("document.activeElement.blur()");
+    h.click(".reaction-like");
+    h.assert_prompted_at("open form", "#member-name");
+    // The draft stays and the form is still open.
+    assert_eq!(h.js("document.getElementById('member-name').value"), "Dara");
+    assert_eq!(h.member_status(), PROMPT_MESSAGE);
+
+    // The form closed: it opens, empty.
+    h.reload_as(None, "/2026-10-26");
+    h.click(".reaction-dislike");
+    h.assert_prompted("closed form");
+    assert_eq!(h.js("document.getElementById('member-name').value"), "");
+
+    // A load error: "Try again", and no form.
+    let h = day_with(&members_sql(), 375, None, &[FAIL_FIRST_LIST]);
+    h.wait_for("document.querySelector('.member-retry') !== null");
+    h.click(".reaction-like");
+    h.wait_for("document.activeElement.classList.contains('member-retry')");
+    assert_eq!(h.count(".member-form"), 0);
+}
+
+/// A reaction icon with no one chosen opens the name form with its field focused, by pointer and by keyboard,
+/// and the heart chosen before is saved for whoever is chosen next.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn reaction_prompt_opens_the_form() {
+    let h = Harness::prompt_page(375);
+    assert_eq!(h.count(".member-form"), 0);
+    h.click(".reaction-like");
+    h.wait_for("document.activeElement.id === 'member-name'");
+    h.assert_prompted("pointer");
+    assert_eq!(h.js("document.getElementById('member-name').value"), "");
+
+    h.reload_as(None, "/2026-10-26");
+    h.tab_to(".reaction-dislike");
+    h.press("Enter");
+    h.wait_for("document.activeElement.id === 'member-name'");
+    h.assert_prompted("keyboard");
 }
 
 /// With the footer's list failing, the icons still render from the page's members: focus goes to "Try again"
@@ -8608,8 +8692,7 @@ impl Harness {
 fn kept_choice_is_saved_for_the_chosen_member() {
     let h = Harness::kept_page("");
     h.click_icon(0, "like");
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     h.wait_pressed(0, true, false);
     assert_eq!(h.sent(), [Harness::put(BREAKFAST, ANA, "like")]);
     h.reload_as(Some(ANA), "/2026-10-26");
@@ -8624,7 +8707,7 @@ fn kept_choices_keep_the_latest_per_meal() {
     h.click_icon(0, "dislike");
     h.click_icon(0, "like");
     h.click_icon(1, "dislike");
-    h.click(".member-choice");
+    h.choose_member("Ana");
     h.wait_pressed(0, true, false);
     h.wait_pressed(1, false, true);
     let sent = h.sent();
@@ -8659,8 +8742,7 @@ fn kept_choice_is_saved_for_an_introduced_member() {
 fn kept_choice_equal_to_the_saved_one_sends_nothing() {
     let h = Harness::kept_page(&reaction_row(BREAKFAST, ANA, "like"));
     h.click_icon(0, "like");
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     h.wait_pressed(0, true, false);
     h.settle();
     assert_eq!(h.sent(), Vec::<String>::new());
@@ -8673,7 +8755,7 @@ fn kept_choice_equal_to_the_saved_one_sends_nothing() {
 fn kept_choice_replaces_a_different_saved_one() {
     let h = Harness::kept_page(&reaction_row(BREAKFAST, ANA, "dislike"));
     h.click_icon(0, "like");
-    h.click(".member-choice");
+    h.choose_member("Ana");
     h.wait_pressed(0, true, false);
     assert_eq!(h.sent(), [Harness::put(BREAKFAST, ANA, "like")]);
 }
@@ -8685,7 +8767,7 @@ fn kept_choice_failure_shows_the_notice() {
     let h = Harness::kept_page("");
     h.click_icon(0, "like");
     h.js("window.__fail = true");
-    h.click(".member-choice");
+    h.choose_member("Ana");
     h.wait_for("document.querySelector('.reaction-message') !== null");
     assert_eq!(h.reaction_status(), "Couldn't save. Try again.");
     assert_eq!(h.pressed(0), ["false", "false"]);
@@ -8698,8 +8780,7 @@ fn kept_choice_is_forgotten_on_reload() {
     let h = Harness::kept_page("");
     h.click_icon(0, "like");
     h.reload_as(None, "/2026-10-26");
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     h.settle();
     assert_eq!(h.sent(), Vec::<String>::new());
     assert_eq!(h.pressed(0), ["false", "false"]);
@@ -8713,14 +8794,13 @@ fn kept_choice_is_forgotten_on_leaving_the_page() {
     let h = Harness::kept_page("");
     h.click_icon(0, "like");
     h.js("window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))");
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     h.settle();
     assert_eq!(h.sent(), Vec::<String>::new());
     assert_eq!(h.pressed(0), ["false", "false"]);
 }
 
-/// K8: "Choose Ana" after a taken name applies the kept choice too.
+/// K8: adding a taken name chooses that member, and the kept choice is applied for them too.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn kept_choice_is_saved_after_a_taken_name() {
@@ -8728,10 +8808,6 @@ fn kept_choice_is_saved_after_a_taken_name() {
     h.click_icon(0, "like");
     h.type_member_name("ana");
     h.click(".member-add");
-    h.wait_for("document.querySelector('.member-taken') !== null");
-    h.settle();
-    assert_eq!(h.sent(), Vec::<String>::new());
-    h.click(".member-taken");
     h.wait_using("Ana");
     h.wait_pressed(0, true, false);
     assert_eq!(h.sent(), [Harness::put(BREAKFAST, ANA, "like")]);
@@ -9785,174 +9861,118 @@ impl Harness {
     }
 }
 
-/// AC1: one centred line from 376px of footer, stacked without the dot below it; nothing but the link with no members.
+/// Nobody chosen: only "Introduce yourself", centred, with or without members.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
-fn quiet_member_unselected_layout() {
-    let rects = "(() => { const q = (s) => document.querySelector(s).getBoundingClientRect(); \
-        const g = q('.member-group'), d = q('.member-dot'), i = q('.member-introduce'), f = q('.footer'), \
-          n = q('.member-choice'); \
-        return { gd: d.left - g.right, di: i.left - d.right, ni: Math.abs(n.top - i.top), \
-          nd: Math.abs(n.top - d.top), \
-          centre: (g.left + i.right) / 2 - (f.left + f.right) / 2, \
-          stack: i.top - g.bottom, gc: (g.left + g.right) / 2 - (f.left + f.right) / 2, \
-          ic: (i.left + i.right) / 2 - (f.left + f.right) / 2 }; })()";
+fn member_suggest_unselected_shows_only_introduce() {
+    for width in [1280, 375] {
+        let h = Opts::new()
+            .width(width)
+            .sql(&members_sql())
+            .path("/2026-10-28")
+            .launch();
+        h.member_ready();
+        assert_eq!(h.texts(".member button"), ["Introduce yourself"]);
+        assert_eq!(h.texts(".member-introduce"), ["Introduce yourself"]);
+        assert_eq!(
+            h.count(
+                ".member-choice, .member-group, .member-dot, .member-label, .member-suggestions"
+            ),
+            0
+        );
+        let c = h.js("(() => { const i = document.querySelector('.member-introduce').getBoundingClientRect(), \
+            f = document.querySelector('.footer').getBoundingClientRect(); \
+            return (i.left + i.right) / 2 - (f.left + f.right) / 2; })()");
+        assert!(c.as_f64().unwrap().abs() <= 1.0, "{width}: {c}");
+    }
 
-    let h = Opts::new()
-        .width(1280)
-        .sql(&members_sql())
-        .path("/2026-10-28")
-        .launch();
-    h.member_ready();
-    assert_eq!(
-        h.js("document.querySelector('.member-label').textContent"),
-        "You are"
-    );
-    assert_eq!(h.texts(".member-choice"), ["Ana", "Ben"]);
-    assert_eq!(
-        h.js("getComputedStyle(document.querySelector('.member-dot')).display"),
-        "block"
-    );
-    assert_eq!(h.texts(".member-introduce"), ["Introduce yourself"]);
-    let r = h.js(rects);
-    let num = |k: &str| r[k].as_f64().unwrap();
-    assert!((num("gd") - 16.0).abs() <= 0.5, "{r}");
-    assert!((num("di") - 16.0).abs() <= 0.5, "{r}");
-    assert!(num("ni") <= 1.0 && num("nd") <= 1.0, "{r}");
-    assert!(num("centre").abs() <= 1.0, "{r}");
-
-    let h = Opts::new()
-        .width(375)
-        .sql(&members_sql())
-        .path("/2026-10-28")
-        .launch();
-    h.member_ready();
-    assert_eq!(
-        h.js("getComputedStyle(document.querySelector('.member-dot')).display"),
-        "none"
-    );
-    let r = h.js(rects);
-    let num = |k: &str| r[k].as_f64().unwrap();
-    assert!((num("stack") - 12.0).abs() <= 0.5, "{r}");
-    assert!(num("gc").abs() <= 1.0 && num("ic").abs() <= 1.0, "{r}");
-
-    // No members: only the link.
+    // No members: the same single link.
     let h = Opts::new().path("/2026-10-28").launch();
     h.member_ready();
-    assert_eq!(h.texts(".member-choose > *"), ["Introduce yourself"]);
-    assert_eq!(h.count(".member-group, .member-dot, .member-label"), 0);
-    assert_eq!(h.count(".member-introduce"), 1);
+    assert_eq!(h.texts(".member button"), ["Introduce yourself"]);
 }
 
-/// AC2: the greeting, the name in ink, one visible "Hi, ", one announcement, focus on "Not Ana?", persistence.
+/// AC2: the greeting, the name in ink, one visible "Hi, ", one announcement, focus on "Not you?", persistence.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn quiet_member_greeting_and_single_announcement() {
     let h = Opts::new().sql(&members_sql()).path("/2026-10-28").launch();
     h.member_ready();
-    h.click(".member-choice");
-    h.wait_using("Ana");
-    assert_eq!(h.member_greeting(), "Hi, Ana! Not Ana?");
+    h.choose_member("Ana");
+    assert_eq!(h.member_greeting(), "Hi, Ana! Not you?");
     assert_eq!(h.color_of(".member-name"), h.token_color("ink"));
     assert_eq!(h.color_of(".member-greeting"), h.token_color("ink-muted"));
     assert_eq!(h.member_status(), "Hi, Ana!");
     assert_eq!(h.visible_using_count(), 1);
     h.wait_for("document.activeElement.classList.contains('member-change')");
-    assert_eq!(h.count(".member-introduce, .member-choose"), 0);
+    assert_eq!(h.count(".member-introduce"), 0);
 
     h.goto_page("/2026-10-28");
     h.wait_using("Ana");
-    assert_eq!(h.member_greeting(), "Hi, Ana! Not Ana?");
+    assert_eq!(h.member_greeting(), "Hi, Ana! Not you?");
     assert_eq!(h.member_status(), "");
 }
 
-/// AC3: "Not Ana?" shows the names with Ana pressed and focused; another choice replaces it; nothing clears it.
+/// "Not you?" opens the empty field with focus; the saved choice stays until another one is made.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
-fn quiet_member_not_you_presses_the_current_name() {
+fn member_suggest_not_you_opens_the_form() {
     let h = Opts::new().sql(&members_sql()).path("/2026-10-28").launch();
     h.member_ready();
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     h.click(".member-change");
-    h.wait_for("document.querySelector('.member-choice') !== null");
-    assert_eq!(
-        h.js("[...document.querySelectorAll('.member-choice')].map(b => b.getAttribute('aria-pressed'))"),
-        serde_json::json!(["true", "false"])
-    );
-    h.wait_for("document.activeElement.classList.contains('member-choice')");
-    assert_eq!(h.text(".member-choice:focus"), "Ana");
-    assert_eq!(h.count(".member-introduce"), 1);
+    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    assert_eq!(h.js("document.getElementById('member-name').value"), "");
     assert_eq!(h.count(".member-greeting"), 0);
+    assert_eq!(h.count(".member-suggestions"), 0);
+    // The saved choice stays until another one is made.
     assert_eq!(h.stored_member(), serde_json::json!(ANA));
-    // Nothing but the names and the introduction can be pressed.
-    assert_eq!(
-        h.texts(".member button"),
-        ["Ana", "Ben", "Introduce yourself"]
-    );
 
-    h.tab.find_elements(".member-choice").unwrap()[1]
-        .click()
-        .unwrap();
-    h.wait_using("Ben");
+    h.choose_member("Ben");
     assert_eq!(h.stored_member(), serde_json::json!(BEN));
-    assert_eq!(h.member_greeting(), "Hi, Ben! Not Ben?");
+    assert_eq!(h.member_greeting(), "Hi, Ben! Not you?");
 }
 
-/// AC4: the names are buttons in a labelled group, not radios; arrow keys never choose; Enter and Space do.
+/// The field is a combobox with a listbox of options and an active descendant.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
-fn quiet_member_names_are_buttons_not_radios() {
+fn member_suggest_combobox_semantics() {
     let h = Opts::new().sql(&members_sql()).path("/2026-10-28").launch();
     h.member_ready();
+    h.open_member_form();
     assert_eq!(
         h.js(
-            "(() => { const g = document.querySelector('.member-group'); \
-              const l = document.getElementById(g.getAttribute('aria-labelledby')); \
-              return [g.getAttribute('role'), l.textContent]; })()"
+            "(() => { const i = document.getElementById('member-name'); \
+              return [i.getAttribute('role'), i.getAttribute('aria-autocomplete'), \
+                i.getAttribute('aria-expanded'), i.getAttribute('aria-controls'), \
+                i.hasAttribute('aria-activedescendant')]; })()"
         ),
-        serde_json::json!(["group", "You are"])
+        serde_json::json!(["combobox", "list", "false", "member-suggestions", false])
+    );
+    h.tab.type_str("an").unwrap();
+    h.wait_options(&["Ana"]);
+    assert_eq!(
+        h.js("(() => { const i = document.getElementById('member-name'); \
+              const l = document.getElementById('member-suggestions'); \
+              const o = [...l.querySelectorAll('li')]; \
+              return [i.getAttribute('aria-expanded'), l.getAttribute('role'), \
+                o.map(x => x.getAttribute('role')), o.map(x => x.getAttribute('aria-selected'))]; })()"),
+        serde_json::json!(["true", "listbox", ["option"], ["false"]])
+    );
+    h.press("ArrowDown");
+    h.wait_for(
+        "document.getElementById('member-name').getAttribute('aria-activedescendant') === \
+         document.querySelector('.member-option').id",
     );
     assert_eq!(
-        h.js("[...document.querySelectorAll('.member-choice')].map(b => [b.tagName, b.type, b.hasAttribute('aria-pressed')])"),
-        serde_json::json!([["BUTTON", "button", true], ["BUTTON", "button", true]])
+        h.js("document.querySelector('.member-option').getAttribute('aria-selected')"),
+        "true"
     );
+    // Radios and pressed buttons are gone.
     assert_eq!(
-        h.count(".member input[type=radio], .member [role=radio]"),
+        h.count(".member input[type=radio], .member [role=radio], .member [aria-pressed]"),
         0
     );
-
-    // Tab from the Household link reaches the first name.
-    h.js("document.querySelector('a.footer-link').focus()");
-    h.press("Tab");
-    assert_eq!(h.text(".member-choice:focus"), "Ana");
-
-    // Arrow keys on Ben change nothing.
-    h.js("document.querySelectorAll('.member-choice')[1].focus()");
-    for key in ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"] {
-        h.press(key);
-        assert_eq!(h.count(".member-greeting"), 0, "{key}");
-        assert_eq!(h.stored_member(), serde_json::Value::Null, "{key}");
-        assert_eq!(
-            h.js("[...document.querySelectorAll('.member-choice')].map(b => b.getAttribute('aria-pressed'))"),
-            serde_json::json!(["false", "false"]),
-            "{key}"
-        );
-    }
-    // Space chooses.
-    assert_eq!(h.text(".member-choice:focus"), "Ben");
-    h.press(" ");
-    h.wait_using("Ben");
-    assert_eq!(h.stored_member(), serde_json::json!(BEN));
-
-    // Enter chooses too.
-    h.js("localStorage.removeItem('sous-member')");
-    h.goto_page("/2026-10-28");
-    h.member_ready();
-    h.js("document.querySelectorAll('.member-choice')[0].focus()");
-    h.press("Enter");
-    h.wait_using("Ana");
-    assert_eq!(h.stored_member(), serde_json::json!(ANA));
 }
 
 /// AC5 and the Focus section: every focus move.
@@ -9965,13 +9985,12 @@ fn quiet_member_focus_moves() {
         .path("/2026-10-28")
         .launch();
     h.member_ready();
-    // With nobody chosen, a reaction icon on a day's first meal focuses the first name
+    // With nobody chosen, a reaction icon on a day's first meal opens the form and focuses its field
     // (the 28th has no meals, so this step runs on the 26th).
     h.goto_page("/2026-10-26");
     h.member_ready();
     h.click(".reaction-like");
-    h.wait_for("document.activeElement.classList.contains('member-choice')");
-    assert_eq!(h.text(".member-choice:focus"), "Ana");
+    h.wait_for("document.activeElement.id === 'member-name'");
     h.goto_page("/2026-10-28");
     h.member_ready();
     // Cancel closes the form, clears the field, and focuses "Introduce yourself".
@@ -9989,32 +10008,24 @@ fn quiet_member_focus_moves() {
     h.click(".member-add");
     h.wait_using("Cleo");
     h.wait_for("document.activeElement.classList.contains('member-change')");
-    // Enter does the same, after "Not Cleo?" puts focus on the current name.
-    h.click(".member-change");
-    h.wait_for("document.activeElement.matches('.member-choice[aria-pressed=true]')");
-    assert_eq!(h.text(".member-choice:focus"), "Cleo");
+    // Enter does the same, from "Not you?".
     h.type_member_name("Dara");
     h.press("Enter");
     h.wait_using("Dara");
     h.wait_for("document.activeElement.classList.contains('member-change')");
-    // "Choose Ana" from a taken name.
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-introduce') !== null");
+    // A taken name chooses that member.
     h.type_member_name("ana");
     h.click(".member-add");
-    h.wait_for("document.querySelector('.member-taken') !== null");
-    h.click(".member-taken");
     h.wait_using("Ana");
     h.wait_for("document.activeElement.classList.contains('member-change')");
-    // Escape closes the form, clears the field, and focuses "Introduce yourself" (last: a real click
+    // Escape closes the form, clears the field, and focuses "Not you?" (last: a real click
     // after a CDP Escape key press finds no node in this driver).
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-introduce') !== null");
     h.type_member_name("Dara");
     h.press("Escape");
+    h.press("Escape");
     h.wait_for("document.querySelector('.member-form') === null");
-    assert!(h.active_class().contains("member-introduce"));
-    h.js("document.querySelector('.member-introduce').click()");
+    assert!(h.active_class().contains("member-change"));
+    h.js("document.querySelector('.member-change').click()");
     h.wait_for("document.activeElement === document.getElementById('member-name')");
     assert_eq!(h.js("document.getElementById('member-name').value"), "");
 }
@@ -10039,8 +10050,8 @@ fn quiet_member_load_error_has_one_link() {
         serde_json::json!([3, "Couldn't load household members.", true])
     );
     h.click(".member-retry");
-    h.wait_for("document.querySelector('.member-choose') !== null");
-    assert_eq!(h.texts(".member-choice"), ["Ana", "Ben"]);
+    h.wait_for("document.querySelector('.member-introduce') !== null");
+    assert_eq!(h.texts(".member button"), ["Introduce yourself"]);
     assert_eq!(h.member_status(), "");
 }
 
@@ -10061,28 +10072,24 @@ fn quiet_member_renders_no_buttons() {
     let h = Harness::reactions_page("", None);
     assert_eq!(h.texts(".reaction-choice"), [""; 8]);
     clean(&h, "unselected");
-    h.click(".member-introduce");
-    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    h.open_member_form();
     clean(&h, "form");
-    h.tab.type_str("ana").unwrap();
-    h.click(".member-add");
-    h.wait_for("document.querySelector('.member-taken') !== null");
-    clean(&h, "taken");
-    h.click(".member-cancel");
+    h.tab.type_str("an").unwrap();
+    h.wait_options(&["Ana"]);
+    clean(&h, "suggestions");
+    h.press("Escape");
+    h.press("Escape");
     h.wait_for("document.querySelector('.member-form') === null");
-    h.click(".member-introduce");
-    h.wait_for("document.activeElement === document.getElementById('member-name')");
+    h.open_member_form();
     h.press("Enter");
     h.wait_for("document.querySelector('.member-status').textContent.startsWith('Couldn')");
     clean(&h, "failed add");
-    h.click(".member-cancel");
+    h.js("document.querySelector('.member-cancel').click()");
     h.wait_for("document.querySelector('.member-form') === null");
-    h.click(".member-choice");
-    h.wait_using("Ana");
+    h.choose_member("Ana");
     clean(&h, "selected");
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-choice') !== null");
-    clean(&h, "not Ana");
+    h.open_member_form();
+    clean(&h, "not you");
 
     let h = Opts::new().sql(&members_sql()).path("/2026-10-28").launch();
     h.add_init_script(FAIL_FIRST_LIST);
@@ -10091,7 +10098,7 @@ fn quiet_member_renders_no_buttons() {
     clean(&h, "load error");
 }
 
-/// AC8: in flight, every name and link is `ink-faint`, the current name stays `ink`, and Escape and Cancel do nothing.
+/// AC10: in flight, every link is disabled and `ink-faint`, no list shows while typing, and Escape and Cancel do nothing.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
 fn quiet_member_in_flight_styles() {
@@ -10103,31 +10110,26 @@ fn quiet_member_in_flight_styles() {
     h.add_init_script(HOLD_POST);
     h.goto_page("/2026-10-28");
     h.member_ready();
-    h.click(".member-choice");
-    h.wait_using("Ana");
-    h.click(".member-change");
-    h.wait_for("document.querySelector('.member-choice[aria-pressed=true]') !== null");
+    h.choose_member("Ana");
     h.type_member_name("Cleo");
     h.js("window.__hold = true");
     h.click(".member-add");
     h.wait_for("document.querySelector('.member-add').disabled");
     assert_eq!(
-        h.js("[...document.querySelectorAll('.member button')].every(b => b.disabled)"),
+        h.js("[...document.querySelectorAll('.member button')].every(b => b.disabled && b.classList.contains('member-link'))"),
         true
     );
     let faint = h.token_color("ink-faint");
-    assert_eq!(h.color_of(".member-choice[aria-pressed=false]"), faint);
     assert_eq!(h.color_of(".member-add"), faint);
     assert_eq!(h.color_of(".member-cancel"), faint);
-    assert_eq!(
-        h.color_of(".member-choice[aria-pressed=true]"),
-        h.token_color("ink")
-    );
-    assert_eq!(
-        h.js("getComputedStyle(document.querySelector('.member-choice[aria-pressed=true]')).textDecorationLine"),
-        "underline"
-    );
+    // Typing a draft that matches a member opens no list.
     h.js("document.getElementById('member-name').focus()");
+    for _ in 0..4 {
+        h.press("Backspace");
+    }
+    h.tab.type_str("be").unwrap();
+    h.wait_for("document.getElementById('member-name').value === 'be'");
+    assert_eq!(h.count(".member-suggestions"), 0);
     h.press("Escape");
     // (A real click after a CDP Escape key press finds no node in this driver; click from the page.)
     h.js("document.querySelector('.member-cancel').click()");
@@ -10136,7 +10138,595 @@ fn quiet_member_in_flight_styles() {
     h.wait_using("Cleo");
 }
 
-/// Screenshots of the day page and the household page: unselected, selected, taken name, load error;
+// ---- Feature 29: member selector with name suggestions -----------------------------------------
+
+const DANIEL: &str = "000000c1-0000-4000-8000-000000000005";
+const JOANNA: &str = "000000c1-0000-4000-8000-000000000006";
+const ILKER: &str = "000000c1-0000-4000-8000-000000000007";
+
+/// Ana, Ben, DANIEL and Joanna.
+fn members_suggest_sql() -> String {
+    member_row(ANA, "Ana")
+        + &member_row(BEN, "Ben")
+        + &member_row(DANIEL, "DANIEL")
+        + &member_row(JOANNA, "Joanna")
+}
+
+/// Eight names that contain "an": three start with it, five do not. Inserted out of order.
+fn members_eight_sql() -> String {
+    let names = [
+        "Manny", "Anton", "Hannah", "Anabel", "Luanne", "Banana", "Anders", "Joanna",
+    ];
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| member_row(&format!("000000c1-0000-4000-8000-0000000002{i:02}"), n))
+        .collect()
+}
+
+impl Harness {
+    /// Replace whatever the field holds with `text`.
+    fn retype_member_name(&self, text: &str) {
+        self.js("document.getElementById('member-name').select()");
+        self.tab.type_str(text).unwrap();
+        self.wait_for(&format!(
+            "document.getElementById('member-name').value === {}",
+            serde_json::to_string(text).unwrap()
+        ));
+    }
+
+    /// For each row in DOM order, the texts of its `<mark>`s.
+    fn option_marks(&self) -> serde_json::Value {
+        self.js("[...document.querySelectorAll('.member-option')].map(o => [...o.querySelectorAll('mark')].map(m => m.textContent))")
+    }
+
+    /// The requests the page recorded (see `RECORD_REQUESTS`).
+    fn recorded(&self) -> Vec<String> {
+        serde_json::from_value(self.js("JSON.parse(sessionStorage.getItem('sent') || '[]')"))
+            .unwrap()
+    }
+
+    fn field_is_focused(&self) -> bool {
+        self.js("document.activeElement === document.getElementById('member-name')") == true
+    }
+}
+
+/// AC3: matches are case-insensitive, best matches nearest the field, with the match marked.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_matching_marks_the_match() {
+    let h = Opts::new()
+        .sql(&members_suggest_sql())
+        .path("/2026-10-28")
+        .launch();
+    h.member_ready();
+    h.open_member_form();
+    h.tab.type_str("a").unwrap();
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    assert_eq!(h.option_marks(), serde_json::json!([["A"], ["A"], ["a"]]));
+    // The best match is the row nearest the field, and the rows stack away from it.
+    assert_eq!(
+        h.js("(() => { const t = [...document.querySelectorAll('.member-option')].map(o => o.getBoundingClientRect().top); \
+              return t[0] > t[1] && t[1] > t[2]; })()"),
+        true
+    );
+    assert_eq!(
+        h.js("document.getElementById('member-name').getAttribute('aria-expanded')"),
+        "true"
+    );
+    assert_eq!(h.active_option(), serde_json::Value::Null);
+
+    h.retype_member_name("BEN");
+    h.wait_options(&["Ben"]);
+    assert_eq!(h.option_marks(), serde_json::json!([["Ben"]]));
+
+    // Surrounding spaces do not matter; nothing matching shows no list.
+    h.retype_member_name(" an ");
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    h.retype_member_name("x");
+    h.wait_options(&[]);
+    assert_eq!(h.count(".member-suggestions"), 0);
+    assert_eq!(
+        h.js("document.getElementById('member-name').getAttribute('aria-expanded')"),
+        "false"
+    );
+    h.retype_member_name("   ");
+    h.wait_options(&[]);
+}
+
+/// AC4: names that start with the draft come first, each group in household order, at most six rows.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_order_and_limit() {
+    let h = Opts::new()
+        .sql(&members_eight_sql())
+        .path("/2026-10-28")
+        .launch();
+    h.member_ready();
+    h.open_member_form();
+    h.tab.type_str("an").unwrap();
+    h.wait_options(&["Anabel", "Anders", "Anton", "Banana", "Hannah", "Joanna"]);
+    assert_eq!(h.count(".member-option"), 6);
+    // The seventh and eighth names never show, however the draft grows or shrinks.
+    h.retype_member_name("n");
+    h.wait_for("document.querySelectorAll('.member-option').length === 6");
+}
+
+/// A member added from the page (201), or chosen by a 409 for a name the page hadn't seen, takes the household's place in the list.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_add_keeps_household_order() {
+    let h = Opts::new()
+        .mcp()
+        .sql(&(member_row(ANA, "Ana") + &member_row(BEN, "Ava")))
+        .path("/2026-10-28")
+        .launch();
+    h.member_ready();
+    h.type_member_name("Aaron");
+    h.click(".member-add");
+    h.wait_using("Aaron");
+    // The quiet reload reorders the list without touching the announcement.
+    h.settle();
+    assert_eq!(h.member_status(), "Hi, Aaron!");
+    h.open_member_form();
+    h.tab.type_str("a").unwrap();
+    h.wait_options(&["Aaron", "Ana", "Ava"]);
+
+    // A member the page hasn't seen, who sorts first.
+    h.exec(&member_row(JOANNA, "Aa"));
+    h.retype_member_name("aa");
+    h.press("Enter");
+    h.wait_using("Aa");
+    h.open_member_form();
+    h.tab.type_str("a").unwrap();
+    h.wait_options(&["Aa", "Aaron", "Ana", "Ava"]);
+}
+
+/// The reload after an add is part of the add: until it lands, the links stay disabled and no list shows;
+/// then focus reaches "Not you?" and the list is in household order.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_add_refresh_stays_in_flight() {
+    let hold_get = "(() => { const f = window.fetch; window.__holdGet = false; \
+        window.fetch = function (u, o) { \
+          if (window.__holdGet && u === '/api/members' && !(o && o.method)) { \
+            return new Promise((resolve) => { window.__releaseGet = () => resolve(f.call(window, u, o)); }); } \
+          return f.apply(this, arguments); }; })();";
+    let h = Opts::new()
+        .mcp()
+        .sql(&(member_row(ANA, "Ana") + &member_row(BEN, "Ava")))
+        .path("/2026-10-28")
+        .launch();
+    h.add_init_script(hold_get);
+    h.goto_page("/2026-10-28");
+    h.member_ready();
+    h.type_member_name("Aaron");
+    h.js("window.__holdGet = true");
+    h.click(".member-add");
+    h.wait_using("Aaron");
+    h.wait_for("window.__releaseGet !== undefined");
+    // Announced at once, but still in flight.
+    assert_eq!(h.member_status(), "Hi, Aaron!");
+    assert_eq!(
+        h.js("[...document.querySelectorAll('.member button')].every(b => b.disabled)"),
+        true
+    );
+    assert_eq!(h.count(".member-form, .member-option"), 0);
+    h.settle();
+    assert_eq!(
+        h.js("document.querySelector('.member-change').disabled"),
+        true
+    );
+    assert_eq!(h.js("document.activeElement === document.body"), true);
+
+    h.js("window.__releaseGet()");
+    h.wait_for("!document.querySelector('.member-change').disabled");
+    // Focus waits for the link to be enabled, then lands on it.
+    h.wait_for("document.activeElement.classList.contains('member-change')");
+    h.open_member_form();
+    h.tab.type_str("a").unwrap();
+    h.wait_options(&["Aaron", "Ana", "Ava"]);
+}
+
+/// A name whose length changes when lower-cased shows without a `<mark>`.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_length_changing_name_has_no_mark() {
+    let h = Opts::new()
+        .sql(&(members_suggest_sql() + &member_row(ILKER, "İlker")))
+        .path("/2026-10-28")
+        .launch();
+    h.member_ready();
+    h.open_member_form();
+    h.tab.type_str("ker").unwrap();
+    h.wait_options(&["İlker"]);
+    assert_eq!(h.option_marks(), serde_json::json!([[]]));
+    // Another name in the same list still gets its mark.
+    h.retype_member_name("an");
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    assert_eq!(h.count(".member-option mark"), 3);
+}
+
+/// AC5: a row's mousedown keeps focus in the field; the click chooses, focuses "Not you?" and announces once.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_pointer_choice() {
+    let h = Opts::new()
+        .sql(&members_suggest_sql())
+        .path("/2026-10-28")
+        .launch();
+    h.member_ready();
+    h.open_member_form();
+    h.tab.type_str("an").unwrap();
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    assert_eq!(
+        h.js("(() => { const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); \
+              document.querySelectorAll('.member-option')[1].dispatchEvent(e); return e.defaultPrevented; })()"),
+        true
+    );
+    assert!(h.field_is_focused());
+    assert_eq!(h.count(".member-option"), 3);
+
+    h.tab.find_elements(".member-option").unwrap()[1]
+        .click()
+        .unwrap();
+    h.wait_using("DANIEL");
+    assert_eq!(h.stored_member(), serde_json::json!(DANIEL));
+    assert_eq!(h.member_greeting(), "Hi, DANIEL! Not you?");
+    h.wait_for("document.activeElement.classList.contains('member-change')");
+    assert_eq!(h.count(".member-form, .member-suggestions"), 0);
+    assert_eq!(h.member_status(), "Hi, DANIEL!");
+    assert_eq!(h.visible_using_count(), 1);
+
+    // The chosen member is suggested like anyone else, and the draft was cleared.
+    h.open_member_form();
+    assert_eq!(h.js("document.getElementById('member-name').value"), "");
+    h.tab.type_str("dan").unwrap();
+    h.wait_options(&["DANIEL"]);
+}
+
+/// AC6: ArrowUp and ArrowDown move the active row, wrap at both ends, keep focus in the field, and do nothing with no list.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_arrow_keys_wrap() {
+    let h = Opts::new()
+        .sql(&members_suggest_sql())
+        .path("/2026-10-28")
+        .launch();
+    h.member_ready();
+    h.open_member_form();
+
+    // No list: the arrows do nothing.
+    h.tab.type_str("x").unwrap();
+    h.wait_options(&[]);
+    for key in ["ArrowUp", "ArrowDown"] {
+        h.press(key);
+        assert_eq!(h.active_option(), serde_json::Value::Null, "{key}");
+        assert_eq!(h.count(".member-suggestions"), 0, "{key}");
+    }
+
+    // Rows in DOM order: Ana (best), DANIEL, Joanna (farthest).
+    h.retype_member_name("a");
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    let step = |key: &str, expected: &str| {
+        h.press(key);
+        h.wait_for(&format!(
+            "(() => {{ const o = document.querySelector('.member-option[aria-selected=true]'); \
+               return o !== null && o.textContent === '{expected}' \
+                 && document.getElementById('member-name').getAttribute('aria-activedescendant') === o.id; }})()"
+        ));
+        assert_eq!(h.selected_option(), serde_json::json!(expected), "{key}");
+        assert_eq!(
+            h.js("document.querySelectorAll('.member-option[aria-selected=true]').length"),
+            1
+        );
+        assert!(h.field_is_focused(), "{key}");
+    };
+    // ArrowUp: none -> best, then toward weaker matches, then wraps to the best.
+    step("ArrowUp", "Ana");
+    step("ArrowUp", "DANIEL");
+    step("ArrowUp", "Joanna");
+    step("ArrowUp", "Ana");
+    // ArrowDown from the best wraps to the farthest, then toward the field.
+    step("ArrowDown", "Joanna");
+    step("ArrowDown", "DANIEL");
+    step("ArrowDown", "Ana");
+    step("ArrowDown", "Joanna");
+
+    // Typing clears the active row; ArrowDown from no active row lands on the farthest.
+    h.tab.type_str("n").unwrap();
+    h.wait_for("document.getElementById('member-name').value === 'an'");
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    assert_eq!(h.active_option(), serde_json::Value::Null);
+    assert_eq!(h.selected_option(), serde_json::Value::Null);
+    step("ArrowDown", "Joanna");
+}
+
+/// AC6 and AC7: Enter on an active row chooses it without a request; Enter with none adds; Escape closes the list, then the form.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_enter_and_escape() {
+    let h = Opts::new()
+        .mcp()
+        .sql(&members_suggest_sql())
+        .path("/2026-10-28")
+        .launch();
+    h.add_init_script(RECORD_REQUESTS);
+    h.goto_page("/2026-10-28");
+    h.member_ready();
+    let members_before = h.server_members().len();
+    let posts = |h: &Harness| {
+        h.recorded()
+            .iter()
+            .filter(|s| s.starts_with("POST /api/members"))
+            .count()
+    };
+
+    // Escape closes the list first, keeping the form and the draft; the next Escape cancels.
+    h.open_member_form();
+    h.tab.type_str("an").unwrap();
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    h.press("ArrowUp");
+    h.wait_for("document.querySelector('.member-option[aria-selected=true]') !== null");
+    h.press("Escape");
+    h.wait_for("document.querySelector('.member-suggestions') === null");
+    assert_eq!(h.count(".member-form"), 1);
+    assert_eq!(h.js("document.getElementById('member-name').value"), "an");
+    assert_eq!(h.active_option(), serde_json::Value::Null);
+    assert!(h.field_is_focused());
+    // With the list closed the arrows do nothing.
+    h.press("ArrowDown");
+    assert_eq!(h.count(".member-suggestions"), 0);
+    h.press("Escape");
+    h.wait_for("document.querySelector('.member-form') === null");
+    assert!(h.active_class().contains("member-introduce"));
+
+    // Enter with a row active chooses that member and sends nothing.
+    h.open_member_form();
+    assert_eq!(h.js("document.getElementById('member-name').value"), "");
+    h.tab.type_str("an").unwrap();
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    h.press("ArrowUp");
+    h.press("ArrowUp");
+    h.wait_for("document.querySelector('.member-option[aria-selected=true]') !== null && document.querySelector('.member-option[aria-selected=true]').textContent === 'DANIEL'");
+    h.press("Enter");
+    h.wait_using("DANIEL");
+    assert_eq!(posts(&h), 0);
+    assert_eq!(h.stored_member(), serde_json::json!(DANIEL));
+    h.wait_for("document.activeElement.classList.contains('member-change')");
+
+    // Enter with no active row adds the draft; an existing name is chosen, not created.
+    h.open_member_form();
+    h.tab.type_str("ben").unwrap();
+    h.wait_options(&["Ben"]);
+    h.press("Enter");
+    h.wait_using("Ben");
+    assert_eq!(posts(&h), 1);
+    assert_eq!(h.stored_member(), serde_json::json!(BEN));
+    assert_eq!(h.server_members().len(), members_before);
+    assert_eq!(h.member_status(), "Hi, Ben!");
+}
+
+/// Focus leaving the field closes the list; typing opens it again.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_blur_closes_the_list() {
+    let h = Opts::new()
+        .sql(&members_suggest_sql())
+        .path("/2026-10-28")
+        .launch();
+    h.member_ready();
+    h.open_member_form();
+    h.tab.type_str("an").unwrap();
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    h.press("ArrowUp");
+    h.wait_for("document.querySelector('.member-option[aria-selected=true]') !== null");
+    h.js("document.querySelector('a.footer-link').focus()");
+    h.wait_for("document.querySelector('.member-suggestions') === null");
+    assert_eq!(
+        h.js("document.getElementById('member-name').getAttribute('aria-expanded')"),
+        "false"
+    );
+    assert_eq!(h.active_option(), serde_json::Value::Null);
+    assert_eq!(h.js("document.getElementById('member-name').value"), "an");
+    assert_eq!(h.count(".member-form"), 1);
+
+    h.js("document.getElementById('member-name').focus()");
+    h.tab.type_str("a").unwrap();
+    h.wait_options(&["Ana"]);
+}
+
+/// AC12: the list opens above the field, is not clipped, has rows of at least 44px, and never overflows the column.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_list_layout() {
+    let measure = "(() => { \
+        const l = document.querySelector('.member-suggestions'); \
+        l.scrollIntoView({ block: 'center' }); \
+        const f = document.getElementById('member-name').getBoundingClientRect(), r = l.getBoundingClientRect(); \
+        const rows = [...l.querySelectorAll('.member-option')]; \
+        const hit = rows.every((o) => { const b = o.getBoundingClientRect(); \
+          const e = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); \
+          return e !== null && e.closest('.member-option') === o; }); \
+        const clips = []; \
+        for (let e = l.parentElement; e !== null; e = e.parentElement) { \
+          const s = getComputedStyle(e); \
+          if (s.overflowX !== 'visible' || s.overflowY !== 'visible') clips.push(e.className || e.tagName); } \
+        const tops = rows.map((o) => o.getBoundingClientRect().top); \
+        return { gap: f.top - r.bottom, left: r.left - f.left, right: r.right, left_edge: r.left, \
+          width: innerWidth, rows: rows.map((o) => o.getBoundingClientRect().height), hit, clips, \
+          ordered: tops.every((t, i) => i === 0 || tops[i - 1] > t), \
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, \
+          position: getComputedStyle(l).position }; })()";
+
+    for (width, sql, draft, rows) in [
+        (375, members_suggest_sql(), "an", 3),
+        (1280, members_suggest_sql(), "an", 3),
+        (320, members_with_long_sql(), "maxi", 1),
+    ] {
+        let h = Opts::new()
+            .width(width)
+            .sql(&sql)
+            .path("/2026-10-26")
+            .launch();
+        h.member_ready();
+        h.open_member_form();
+        h.tab.type_str(draft).unwrap();
+        h.wait_for(&format!(
+            "document.querySelectorAll('.member-option').length === {rows}"
+        ));
+        let m = h.js(measure);
+        let num = |k: &str| m[k].as_f64().unwrap();
+        assert_eq!(m["position"], "absolute", "{width}: {m}");
+        assert!((num("gap") - 4.0).abs() <= 1.0, "{width}: {m}");
+        assert!(num("left").abs() <= 1.0, "{width}: {m}");
+        assert!(num("right") <= num("width") + 0.5, "{width}: {m}");
+        assert!(num("left_edge") >= -0.5, "{width}: {m}");
+        assert!(num("overflow") <= 0.0, "{width}: {m}");
+        assert_eq!(m["hit"], true, "{width}: {m}");
+        assert_eq!(m["clips"], serde_json::json!([]), "{width}: {m}");
+        assert_eq!(m["ordered"], true, "{width}: {m}");
+        for height in m["rows"].as_array().unwrap() {
+            assert!(height.as_f64().unwrap() >= 44.0, "{width}: {m}");
+        }
+        assert!(h.field_is_focused());
+    }
+
+    // The 80-character name wraps in its row and in the greeting.
+    let h = Opts::new()
+        .width(320)
+        .sql(&members_with_long_sql())
+        .path("/2026-10-26")
+        .launch();
+    h.member_ready();
+    h.choose_member(&long_member_name());
+    assert_eq!(
+        h.js("document.documentElement.scrollWidth <= document.documentElement.clientWidth"),
+        true
+    );
+}
+
+/// AC13: the list, rows and mark follow the tokens in light and dark.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_styles_follow_tokens() {
+    let h = Opts::new()
+        .sql(&members_suggest_sql())
+        .path("/2026-10-28")
+        .launch();
+    h.member_ready();
+    h.open_member_form();
+    h.tab.type_str("an").unwrap();
+    h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+    h.press("ArrowUp");
+    h.press("ArrowUp");
+    h.wait_for("document.querySelector('.member-option[aria-selected=true]') !== null && document.querySelector('.member-option[aria-selected=true]').textContent === 'DANIEL'");
+    for t in [LIGHT, DARK] {
+        h.use_theme(&t);
+        let s = h.js("(() => { const cs = (e) => getComputedStyle(e); \
+            const l = document.querySelector('.member-suggestions'); \
+            const rows = [...l.querySelectorAll('.member-option')]; \
+            const mark = rows[0].querySelector('mark'); \
+            return { bg: cs(l).backgroundColor, border: cs(l).borderTopColor, bw: cs(l).borderTopWidth, \
+              radius: cs(l).borderTopLeftRadius, \
+              rest: cs(rows[0]).color, restbg: cs(rows[0]).backgroundColor, \
+              active: cs(rows[1]).color, activebg: cs(rows[1]).backgroundColor, \
+              size: cs(rows[0]).fontSize, line: cs(rows[0]).lineHeight, \
+              mark: cs(mark).color, markweight: cs(mark).fontWeight, markbg: cs(mark).backgroundColor }; })()");
+        let what = t.scheme;
+        assert_eq!(s["bg"], h.token_color("surface"), "{what}: {s}");
+        assert_eq!(s["border"], h.token_color("line"), "{what}: {s}");
+        assert_eq!(s["bw"], "1px", "{what}: {s}");
+        assert_eq!(s["radius"], "0px", "{what}: {s}");
+        assert_eq!(s["rest"], h.token_color("ink-muted"), "{what}: {s}");
+        assert_eq!(s["restbg"], "rgba(0, 0, 0, 0)", "{what}: {s}");
+        assert_eq!(s["active"], h.token_color("ink"), "{what}: {s}");
+        assert_eq!(
+            s["activebg"],
+            h.token_color("surface-sunken"),
+            "{what}: {s}"
+        );
+        assert_eq!(s["size"], "14px", "{what}: {s}");
+        assert_eq!(s["line"], "20px", "{what}: {s}");
+        assert_eq!(s["mark"], h.token_color("ink"), "{what}: {s}");
+        assert_eq!(s["markweight"], "600", "{what}: {s}");
+        assert_eq!(s["markbg"], "rgba(0, 0, 0, 0)", "{what}: {s}");
+    }
+}
+
+/// Screenshots (day and household pages; 375 and 1280 px; light and dark): no one chosen, the form with
+/// three suggestions, the form with no match, Ana chosen, the load error; then 320 px with the long name.
+#[test]
+#[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
+fn member_suggest_screenshots() {
+    let shoot = |h: &Harness, page: &str, state: &str, width: u32| {
+        for t in [LIGHT, DARK] {
+            h.use_theme(&t);
+            h.capture_file(&format!("029-{page}-{state}-{width}-{}.png", t.scheme));
+        }
+    };
+    for (page, path) in [("day", "/2026-10-26"), ("household", "/profile")] {
+        for width in [375, 1280] {
+            let h = Opts::new()
+                .width(width)
+                .sql(&members_suggest_sql())
+                .path(path)
+                .launch();
+            h.member_ready();
+            shoot(&h, page, "unselected", width);
+            h.open_member_form();
+            h.tab.type_str("an").unwrap();
+            h.wait_options(&["Ana", "DANIEL", "Joanna"]);
+            shoot(&h, page, "suggestions", width);
+            h.retype_member_name("x");
+            h.wait_options(&[]);
+            shoot(&h, page, "no-match", width);
+            h.press("Escape");
+            h.wait_for("document.querySelector('.member-form') === null");
+            h.choose_member("Ana");
+            shoot(&h, page, "selected", width);
+
+            let h = Opts::new()
+                .width(width)
+                .sql(&members_suggest_sql())
+                .path(path)
+                .launch();
+            h.add_init_script(FAIL_FIRST_LIST);
+            h.goto_page(path);
+            h.wait_for("document.querySelector('.member-retry') !== null");
+            shoot(&h, page, "load-error", width);
+        }
+    }
+
+    let h = Opts::new()
+        .width(320)
+        .sql(&members_with_long_sql())
+        .path("/2026-10-26")
+        .launch();
+    h.member_ready();
+    h.open_member_form();
+    h.tab.type_str("maxi").unwrap();
+    h.wait_for("document.querySelectorAll('.member-option').length === 1");
+    shoot(&h, "day", "long-list", 320);
+    h.js("document.querySelector('.member-option').click()");
+    h.wait_using(&long_member_name());
+    shoot(&h, "day", "long-greeting", 320);
+
+    // The form a reaction icon opened, with the prompt message.
+    let h = Opts::new()
+        .width(375)
+        .sql(&members_suggest_sql())
+        .path("/2026-10-26")
+        .launch();
+    h.member_ready();
+    h.expand_meal(0);
+    h.wait_for("document.querySelector('.reaction-like') !== null");
+    h.click(".reaction-like");
+    h.assert_prompted("screenshot");
+    shoot(&h, "day", "prompted", 375);
+}
+
+/// Screenshots of the day page and the household page: unselected, selected, load error;
 /// at 375 and 1280 px, light and dark. Then 320 px with the 80-character name.
 #[test]
 #[ignore = "requires Google Chrome; run: cargo test --test browser -- --ignored"]
@@ -10151,14 +10741,7 @@ fn visual_capture_025() {
                 .launch();
             h.member_ready();
             h.capture_themes(width, &format!("member25-{page}-unselected"));
-            h.type_member_name("ana");
-            h.click(".member-add");
-            h.wait_for("document.querySelector('.member-taken') !== null");
-            h.capture_themes(width, &format!("member25-{page}-taken"));
-            h.click(".member-cancel");
-            h.wait_for("document.querySelector('.member-form') === null");
-            h.click(".member-choice");
-            h.wait_using("Ana");
+            h.choose_member("Ana");
             h.capture_themes(width, &format!("member25-{page}-selected"));
 
             let h = Opts::new()
@@ -10181,9 +10764,6 @@ fn visual_capture_025() {
         .launch();
     h.member_ready();
     h.capture_themes(320, "member25-day-long-unselected");
-    h.tab.find_elements(".member-choice").unwrap()[2]
-        .click()
-        .unwrap();
-    h.wait_using(&long_member_name());
+    h.choose_member(&long_member_name());
     h.capture_themes(320, "member25-day-long-selected");
 }

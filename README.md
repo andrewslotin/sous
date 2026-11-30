@@ -16,8 +16,8 @@ one meal on that day, not to the recipe, and it does not change the profile. To 
 assistant over [MCP](#mcp), or edit the database with another tool, such as `sqlite3` or a script. Changes show up on
 the next page load. The app has no accounts or authentication.
 
-Every page footer lets you choose who you are from the household members, or introduce yourself with a name. This
-is a convenience stored only in your browser, on that device. It is not an account system: nothing proves who you
+Every page footer lets you say who you are by typing your name. As you type, it suggests the household members'
+names: pick yours, or add a new one to introduce yourself. This is a convenience stored only in your browser, on that device. It is not an account system: nothing proves who you
 are, the choice is sent only as the member in a reaction request, and it does not change what anyone can read or
 write. The [OpenAPI document](docs/openapi.json) describes the member and reaction endpoints.
 
