@@ -100,6 +100,10 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo test --test browser -- --ignored
 ```
 
+Run every check, but split the slow ones: run fmt and clippy first, then each non-browser test binary
+(`cargo test --lib`, `cargo test --test <name>`, two threads each) at the same time in one call. Start the browser
+suite in the background. In feature 30 the user asked for this after a serial run was slow.
+
 On a loaded machine a full browser run can fail inside the harness, not at an assertion: in Chrome's launch, a
 navigation, an evaluate or a wait timeout. Read each panic's line in `tests/browser.rs`. Rerun those tests one at a
 time, and report both runs. In feature 29, full runs had 11 and then 4 such failures, and every one passed alone.
@@ -156,7 +160,9 @@ The request went through when the input box is empty and Codex shows `Working`. 
 `\r` inside the same `type` call as the text, an Enter sent before the paste registers, and a turn that ends before
 Enter is sent. `Working` can take a few seconds to show, and it sits above the echoed request, so a short read misses
 it: grep the last 30 lines once more before concluding Enter was lost.
-Then end your turn: Codex's verdict arrives as the next message in this conversation.
+Then end your turn: Codex's verdict arrives as the next message in this conversation. Don't keep working while
+Codex reviews: an approval prompt left in your pane stops Codex typing its verdict. In feature 30 Codex approved
+but couldn't reply until the user cleared the prompt.
 
 ## 6. Iterate until both agree
 

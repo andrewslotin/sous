@@ -21,7 +21,9 @@
   commit-message hook. Never run a placeholder or no-op command either: every Bash call needs a purpose.
 - Read `target/visual` screenshots directly with the Read tool; they are legible at full page. Don't write a crop
   script: a `sips` crop silently returned the uncropped images.
-- Before reading something outside the task (e.g. the next feature's spec), say why in one line.
+- Before reading something outside the task (e.g. the next feature's spec), say why in one line. Do the same before a
+  scratch experiment such as a bisect in a copy of the repo: say what it tests and why. In feature 30 the user
+  stopped a copy into a scratch worktree and asked "what are you trying to do?".
 - Name artifacts precisely: "agent brief (scratchpad)", not "spec".
 - Check the toolchain against the technical design's architecture before planning. Raise a missing tool once, with a recommendation.
 - Verify facts before putting them in an agent brief; agents copy mistakes. Grep for a test before telling a worker
@@ -78,7 +80,8 @@
 - "The MCP fails to connect" may mean a deployed server, not localhost: ask which session and URL before probing.
   Check the client's MCP logs for when it last worked before blaming a release. If the client can't reach a host that
   curl reaches, suspect the client's network permissions, not the server.
-- `tasks/lessons.md` is public: no host names, user paths, OS details or other facts about the user's setup.
+- `tasks/lessons.md` is public: no host names, user paths, OS details or other facts about the user's setup. Reread
+  each new lesson against this before saving it: in feature 30 Codex caught a firewall command and OS name in one.
 - When I raise a decision, give the cause in plain terms before the spec's or the test's wording. "With and without
   members" made the user ask how members change a row that shows no names. The plain chain was: members exist, so
   the icons render, so the right column widens, so the name wraps.
