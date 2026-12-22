@@ -25,6 +25,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     let tz = sous::calendar::parse_timezone(std::env::var("APP_TIMEZONE").ok().as_deref())?;
+    let trmnl_url =
+        sous::trmnl::parse_webhook_url(std::env::var_os("SOUS_TRMNL_WEBHOOK_URL").as_deref())?;
     sous::db::migrate(&db_path).await?;
     let pool = sous::db::open_read_pool(&db_path).await?;
     let mcp = sous::McpConfig {
@@ -40,7 +42,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!(%addr, "listening");
     let clock = sous::calendar::Clock::system(tz);
-    axum::serve(listener, sous::app_with_mcp(pool, clock, mcp))
+    let saved = std::sync::Arc::new(tokio::sync::Notify::new());
+    if let Some(url) = trmnl_url {
+        tokio::spawn(sous::trmnl::run(
+            url,
+            pool.clone(),
+            clock.clone(),
+            saved.clone(),
+            sous::trmnl::Timing::default(),
+        ));
+    }
+    let app = sous::app_with_save_notify(pool, clock, mcp, saved);
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown.wait())
         .await?;
     tracing::info!("stopped");

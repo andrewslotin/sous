@@ -98,3 +98,6 @@
   feature 27 a worker skipped a test because "icons render only once the member list loads", and I passed that on
   without checking. The meal cards fall back to the page's own member list, so the load-error case was reachable,
   and the reviewer caught it.
+- When a browser test that serves on a non-loopback address times out on its first page load, ask the user whether
+  the machine blocks incoming connections to the rebuilt test binary before bisecting the change. Each rebuild is a
+  new binary to the machine's network permissions. In feature 30 one had been blocked, and I bisected before asking.

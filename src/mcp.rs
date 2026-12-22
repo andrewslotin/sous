@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use std::sync::Arc;
+use tokio::sync::Notify;
 
 /// The loopback `Host` values accepted when `SOUS_MCP_ALLOWED_HOSTS` is not set.
 pub const DEFAULT_ALLOWED_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
@@ -80,6 +81,7 @@ pub fn service(
     clock: Clock,
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
+    saved: Arc<Notify>,
 ) -> StreamableHttpService<SousMcp, NeverSessionManager> {
     let hosts = if allowed_hosts.is_empty() {
         DEFAULT_ALLOWED_HOSTS
@@ -96,7 +98,7 @@ pub fn service(
         .with_allowed_hosts(hosts)
         .with_allowed_origins(allowed_origins)
         .enforce_origin_validation();
-    let handler = SousMcp::new(read_pool, write_pool, clock);
+    let handler = SousMcp::new(read_pool, write_pool, clock, saved);
     StreamableHttpService::new(
         move || Ok(handler.clone()),
         Arc::new(NeverSessionManager::default()),
@@ -114,16 +116,24 @@ struct Inner {
     read_pool: SqlitePool,
     write_pool: SqlitePool,
     clock: Clock,
+    /// Notified after every successful `save_week`.
+    saved: Arc<Notify>,
     tools: Vec<Tool>,
 }
 
 impl SousMcp {
-    pub fn new(read_pool: SqlitePool, write_pool: SqlitePool, clock: Clock) -> Self {
+    pub fn new(
+        read_pool: SqlitePool,
+        write_pool: SqlitePool,
+        clock: Clock,
+        saved: Arc<Notify>,
+    ) -> Self {
         SousMcp {
             inner: Arc::new(Inner {
                 read_pool,
                 write_pool,
                 clock,
+                saved,
                 tools: tools(),
             }),
         }
@@ -603,16 +613,18 @@ impl Inner {
 
     async fn save_week(&self, arguments: Option<JsonObject>) -> Outcome {
         let args: SaveWeekArgs = parse_args(arguments)?;
-        to_outcome(
-            save::save_week(
-                &self.write_pool,
-                args.iso_year,
-                args.iso_week,
-                args.expected_revision.as_deref(),
-                args.document,
-            )
-            .await,
+        let saved = save::save_week(
+            &self.write_pool,
+            args.iso_year,
+            args.iso_week,
+            args.expected_revision.as_deref(),
+            args.document,
         )
+        .await;
+        if saved.is_ok() {
+            self.saved.notify_one();
+        }
+        to_outcome(saved)
     }
 }
 

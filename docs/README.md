@@ -35,4 +35,4 @@ Implement features in the order below. Each iteration includes its own verificat
 | 27 | [Rate meals from the row](features/027-rate-meals-from-the-row.md) | Done | 23, 25 |
 | 28 | [Writes from the address the page loads from](features/028-writes-from-any-address-the-page-loads-from.md) | Done | 17, 22, 23 |
 | 29 | [Member selector with name suggestions](features/029-member-selector-suggestions.md) | Done | 25, 27 |
-| 30 | [Today's menu on a TRMNL display](features/030-trmnl-menu.md) | Planned | 5, 9 |
+| 30 | [Today's menu on a TRMNL display](features/030-trmnl-menu.md) | In progress | 5, 9 |

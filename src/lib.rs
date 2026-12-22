@@ -12,6 +12,7 @@ pub mod queries;
 pub mod reactions;
 pub mod reactions_api;
 pub mod save;
+pub mod trmnl;
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
@@ -24,6 +25,7 @@ use chrono::NaiveDate;
 use model::Page;
 use sqlx::SqlitePool;
 use std::sync::Arc;
+use tokio::sync::Notify;
 
 /// Shared request state: the read-only pool and the service clock.
 #[derive(Clone)]
@@ -88,6 +90,16 @@ pub struct McpConfig {
 /// `app(read_pool, clock)` plus the `/mcp` endpoint, `PUT /api/profile/{key}`, `POST /api/members` and
 /// `PUT`/`DELETE /api/meals/{meal_id}/reactions/{member_id}`.
 pub fn app_with_mcp(read_pool: SqlitePool, clock: Clock, mcp: McpConfig) -> Router {
+    app_with_save_notify(read_pool, clock, mcp, Arc::new(Notify::new()))
+}
+
+/// [`app_with_mcp`], with `saved` notified after every successful `save_week`.
+pub fn app_with_save_notify(
+    read_pool: SqlitePool,
+    clock: Clock,
+    mcp: McpConfig,
+    saved: Arc<Notify>,
+) -> Router {
     let write = profile_api::ProfileWrite::new(
         mcp.write_pool.clone(),
         mcp.allowed_hosts.clone(),
@@ -99,6 +111,7 @@ pub fn app_with_mcp(read_pool: SqlitePool, clock: Clock, mcp: McpConfig) -> Rout
         clock.clone(),
         mcp.allowed_hosts,
         mcp.allowed_origins,
+        saved,
     );
     build(read_pool, clock, Some(Arc::new(write))).nest_service("/mcp", service)
 }

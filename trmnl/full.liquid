@@ -1,0 +1,6 @@
+<div class="layout" style="padding:0">
+  <div class="sous sous--full">
+    <div class="sous-date"><div class="sous-weekday">{{ weekday | escape }}</div><div>{{ date | escape }}</div></div>
+    {% render "sous_meals", meals: meals, max: 2 %}
+  </div>
+</div>

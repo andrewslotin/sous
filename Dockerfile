@@ -16,7 +16,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && chmod 1777 /out/tmp \
     && cp target/release/sous /out/sous
 
-# The binary is static and embeds SQLite, time zone data and the frontend, so it needs nothing else.
+# The binary is static and embeds SQLite, time zone data, the TLS root certificates and the frontend, so it needs
+# nothing else.
 FROM scratch
 COPY --from=builder /out/sous /sous
 COPY --from=builder --chown=65532:65532 /out/data /data

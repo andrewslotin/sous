@@ -52,6 +52,7 @@ Configure it with environment variables:
 | `SOUS_DATABASE` | `sous.db` | Path to the SQLite database |
 | `SOUS_ADDR` | `127.0.0.1:3000` | Listen address |
 | `APP_TIMEZONE` | `Europe/Berlin` | Timezone used to work out today and the current week |
+| `SOUS_TRMNL_WEBHOOK_URL` | unset: off | Webhook URL of a TRMNL private plugin, see [TRMNL display](#trmnl-display) |
 | `RUST_LOG` | unset: errors only (`make` sets `info`) | Log level, e.g. `info` or `sous=debug` |
 | `SOUS_MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,::1` | Comma-separated `Host` values the MCP endpoint and the browser's writes accept |
 | `SOUS_MCP_ALLOWED_ORIGINS` | unset: none | Comma-separated `Origin` values the MCP endpoint and the browser's writes accept; requests with any other `Origin` are rejected |
@@ -108,6 +109,13 @@ There is no authentication: keep Sous on the loopback address or on a network yo
 [Using Sous on your local network](#using-sous-on-your-local-network)), or put an authenticated layer in front of it.
 The [MCP guide](docs/mcp.md) covers every tool, the save semantics and worked examples.
 
+### TRMNL display
+
+Sous can send today's menu to a [TRMNL](https://trmnl.com) ePaper display. Set `SOUS_TRMNL_WEBHOOK_URL` to the webhook
+URL of a TRMNL private plugin. Sous then sends the menu at startup, after a save that changes it and when the date
+changes. The URL is a secret and Sous never logs it. Without the variable, Sous makes no outbound connection. The
+[TRMNL guide](docs/trmnl.md) covers the setup and the templates.
+
 ### Using Sous on your local network
 
 By default `SOUS_ADDR` is `127.0.0.1:3000`, which other machines can't reach. To use Sous from a phone or another
@@ -156,8 +164,8 @@ down gracefully. To apply migrations without starting the server:
 docker run --rm -v sous-data:/data sous migrate
 ```
 
-The image sets these defaults. Override any of them with `-e`; `APP_TIMEZONE` and the MCP variables keep the defaults
-from the table above.
+The image sets these defaults. Override any of them with `-e`; `APP_TIMEZONE`, `SOUS_TRMNL_WEBHOOK_URL` and the MCP
+variables keep the defaults from the table above.
 
 | Variable | Image default |
 | --- | --- |
@@ -187,7 +195,7 @@ SOUS_DATABASE=data/sous.db make reset
 docker run -d -p 3000:3000 --user "$(id -u):$(id -g)" -v "$PWD/data:/data" sous
 ```
 
-There is no `HEALTHCHECK`, because the image has no HTTP client. Orchestrators should probe `GET /`.
+There is no `HEALTHCHECK`, because the image has no shell or probe tool. Orchestrators should probe `GET /`.
 
 ## Development
 

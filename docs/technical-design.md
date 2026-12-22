@@ -30,7 +30,11 @@ Browser → HTTP service
              ├── page shell and bundled React assets
              ├── read-only HTTP data endpoints
              └── application queries → SQLite
+
+Sous → TRMNL webhook (HTTPS, only with SOUS_TRMNL_WEBHOOK_URL)
 ```
+
+[Feature 30: Today's menu on a TRMNL display](features/030-trmnl-menu.md) adds an outbound connection. It is off by default and on only when `SOUS_TRMNL_WEBHOOK_URL` is set. A background task sends today's date and the dish names of breakfast, lunch and dinner as JSON, at startup, when a `save_week` changes the menu and when the date changes. It never delays or fails a save. The TLS root certificates are compiled into the binary, because the `scratch` image has none. The URL is a secret and is never logged.
 
 The application serves frontend assets and data from the same origin and reads from one SQLite database. Use Rust with Axum and Tokio, SQLx for SQLite queries and versioned migrations, and Serde for serialization. Separate transport handlers, application queries, and persistence code, without a generic repository framework. Use runtime-checked queries with temporary-database integration tests; compilation does not require a database or checked-in SQLx query metadata. Compile the existing React frontend at build time and embed its assets in the `sous` binary. The service ships as a statically linked binary in a `scratch` container image.
 
