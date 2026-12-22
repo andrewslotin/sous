@@ -177,6 +177,11 @@ pub fn date_path(date: NaiveDate) -> String {
 
 /// The browser title of a day or missing-plan page: "Meal plan for Wed, Nov 11th".
 pub fn day_page_title(date: NaiveDate) -> String {
+    format!("Meal plan for {}", short_date(date))
+}
+
+/// Short weekday and month with an ordinal day: "Wed, Nov 11th".
+pub fn short_date(date: NaiveDate) -> String {
     let day = date.day();
     let suffix = match day {
         1 | 21 | 31 => "st",
@@ -184,7 +189,7 @@ pub fn day_page_title(date: NaiveDate) -> String {
         3 | 23 => "rd",
         _ => "th",
     };
-    format!("Meal plan for {} {day}{suffix}", date.format("%a, %b"))
+    format!("{} {day}{suffix}", date.format("%a, %b"))
 }
 
 /// Monday..Sunday dates of an ISO week, or `None` if the week does not exist

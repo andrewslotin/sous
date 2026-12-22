@@ -67,6 +67,10 @@
 - When an MCP tool call fails with an error the server state can't explain, first suspect the client's argument
   encoding (Claude Code most likely sent `null` for a `["string","null"]` argument as the text `"null"`). Say so
   instead of blaming the database.
+- When a component's own docs show a part the spec rules out (an icon in TRMNL's title bar against the spec's "no
+  icons"), ask the user before building. Don't settle it from the spec and only mention it in the summary. The spec
+  was written before the component came up, so it doesn't answer the question. I left the title bar's icon out on
+  my own, and the user asked why I hadn't asked.
 - Before designing a look ("redesign the app"), ask for the art direction first: style references, palette, type and
   mood. Don't pick a direction myself and present it as done. I chose a warm cookbook look when the user wanted
   Kandinsky's style and palette, and the redesign was already applied before they could say so.

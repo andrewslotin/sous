@@ -46,7 +46,8 @@ and Shared, with a live preview. Paste one template into each tab:
 The Shared tab holds the styles and the part that lists the meals. The other four tabs use it. Save the markup.
 
 The templates are for the original 800 × 480 display, which shows black and white pixels only. They use the Jost font,
-which is loaded from Google Fonts. If the font can't load, a sans-serif from TRMNL's framework takes its place.
+which is loaded from Google Fonts. If the font can't load, a sans-serif from TRMNL's framework takes its place. The
+title bar of the half and quadrant layouts shows a chef hat icon, which is loaded from [icons8](https://icons8.com).
 
 ## Set the variable
 
@@ -106,6 +107,7 @@ A full day:
   "merge_variables": {
     "weekday": "Wednesday",
     "date": "November 11",
+    "short_date": "Wed, Nov 11th",
     "meals": [
       { "type": "Breakfast", "dishes": ["Shakshuka with feta and parsley"] },
       { "type": "Lunch", "dishes": ["Lentil Soup with Lemon"] },
@@ -122,6 +124,7 @@ Three names of about 80 characters:
   "merge_variables": {
     "weekday": "Wednesday",
     "date": "November 11",
+    "short_date": "Wed, Nov 11th",
     "meals": [
       { "type": "Breakfast", "dishes": ["Slow-Roasted Tomato and White Bean Stew with Garlic Toast and Lemon Gremolata"] },
       { "type": "Lunch", "dishes": ["Roasted Pumpkin Soup with Toasted Pumpkin Seeds, Sourdough Croutons and Chive Oil"] },
@@ -138,6 +141,7 @@ Two dinner dishes, and no lunch:
   "merge_variables": {
     "weekday": "Wednesday",
     "date": "November 11",
+    "short_date": "Wed, Nov 11th",
     "meals": [
       { "type": "Breakfast", "dishes": ["Shakshuka with feta and parsley"] },
       { "type": "Dinner", "dishes": ["Käsespätzle with Crispy Onions", "Cucumber Salad with Dill"] }
@@ -153,6 +157,7 @@ Nothing planned:
   "merge_variables": {
     "weekday": "Wednesday",
     "date": "November 11",
+    "short_date": "Wed, Nov 11th",
     "meals": []
   }
 }
@@ -183,6 +188,7 @@ Sous sends a `POST` with a JSON body to the webhook URL. It sends nothing else t
   "merge_variables": {
     "weekday": "Wednesday",
     "date": "November 11",
+    "short_date": "Wed, Nov 11th",
     "meals": [
       { "type": "Breakfast", "dishes": ["Shakshuka with feta and parsley"] },
       { "type": "Dinner", "dishes": ["Käsespätzle with Crispy Onions", "Cucumber Salad with Dill"] }
@@ -191,6 +197,8 @@ Sous sends a `POST` with a JSON body to the webhook URL. It sends nothing else t
 }
 ```
 
+- `short_date` is the same date in short form. The title bar of the half and quadrant layouts shows it as
+  "Menu for Wed, Nov 11th".
 - `meals` holds breakfast, lunch and dinner, in that order. A meal that isn't planned is left out.
 - `dishes` holds the full names of the meals of that type, in plan order.
 - If the day has no breakfast, lunch or dinner, or the week has no plan, `meals` is an empty array.
@@ -219,8 +227,8 @@ URL goes only to the host you configured.
 ## Known limits
 
 - Sous can't wake the display. A new menu shows up when the display next checks in with TRMNL.
-- If Sous stops or loses its connection, the display keeps the last menu it received. Only the full layout shows the date,
-  so on the other layouts an old menu looks like today's.
+- If Sous stops or loses its connection, the display keeps the last menu it received. Every layout shows the menu's date,
+  so an old menu shows its own date, not today's.
 - A change made to the database outside Sous, such as a restored backup, is sent at the next save, date change or restart.
 - Every layout has room for three meals with one dish each and names of about 80 characters. Longer text can run past the
   bottom of the tile.

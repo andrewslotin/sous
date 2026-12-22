@@ -139,7 +139,18 @@
     color: #666666;
     font-size: var(--empty);
   }
+
+  .title_bar .title {
+    font-family: 'Jost', 'Inter Variable', Inter, sans-serif;
+  }
 </style>
+
+{% template sous_title_bar %}
+<div class="title_bar">
+  <img class="image image--adaptive" src="https://img.icons8.com/chef-hat" alt="">
+  <span class="title">Menu for {{ short_date | escape }}</span>
+</div>
+{% endtemplate %}
 
 {% template sous_meals %}
 {% if meals.size == 0 %}

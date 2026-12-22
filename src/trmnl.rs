@@ -47,6 +47,7 @@ pub fn parse_webhook_url(value: Option<&OsStr>) -> Result<Option<WebhookUrl>, St
 pub struct Menu {
     weekday: String,
     date: String,
+    short_date: String,
     meals: Vec<MenuMeal>,
 }
 
@@ -74,6 +75,7 @@ impl Menu {
         Menu {
             weekday: date.format("%A").to_string(),
             date: date.format("%B %-d").to_string(),
+            short_date: calendar::short_date(date),
             meals,
         }
     }
@@ -305,12 +307,16 @@ mod tests {
         let menu = Menu::new(day(), &[]);
         assert_eq!(
             serde_json::to_value(&menu).unwrap(),
-            serde_json::json!({"weekday": "Wednesday", "date": "November 11", "meals": []})
+            serde_json::json!({
+                "weekday": "Wednesday",
+                "date": "November 11",
+                "short_date": "Wed, Nov 11th",
+                "meals": []
+            })
         );
-        assert_eq!(
-            Menu::new(NaiveDate::from_ymd_opt(2026, 3, 2).unwrap(), &[]).date,
-            "March 2"
-        );
+        let menu = Menu::new(NaiveDate::from_ymd_opt(2026, 3, 2).unwrap(), &[]);
+        assert_eq!(menu.date, "March 2");
+        assert_eq!(menu.short_date, "Mon, Mar 2nd");
     }
 
     #[test]

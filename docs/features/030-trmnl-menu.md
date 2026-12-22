@@ -64,6 +64,7 @@ Sending only changes suits [TRMNL's rules](https://docs.trmnl.com/go/private-plu
   "merge_variables": {
     "weekday": "Wednesday",
     "date": "November 11",
+    "short_date": "Wed, Nov 11th",
     "meals": [
       { "type": "Breakfast", "dishes": ["Shakshuka with feta and parsley"] },
       { "type": "Dinner", "dishes": ["Käsespätzle with Crispy Onions", "Cucumber Salad with Dill"] }
@@ -72,6 +73,7 @@ Sending only changes suits [TRMNL's rules](https://docs.trmnl.com/go/private-plu
 }
 ```
 
+- `short_date` is the same date with a short weekday and month and an ordinal day, as in the web interface's day page title.
 - `meals` holds breakfast, lunch and dinner, in that order. A meal that isn't planned is left out, as in Sous.
 - `dishes` holds the full names of the meals of that type, in plan order.
 - Snacks are left out. So are descriptions, nutrition, recipes, prep, shopping, members and reactions: nothing beyond the date and the dish names leaves Sous.
@@ -89,9 +91,10 @@ The templates live in `trmnl/`: `shared.liquid`, `full.liquid`, `half_horizontal
 
 ### Look
 
-- Black on white, left-aligned, set in Jost. Only the message for an empty day differs, see Text. No rules, icons, borders or title bar. A sans-serif from TRMNL's framework is the fallback.
+- Black on white, left-aligned, set in Jost. Only the message for an empty day differs, see Text. No rules or borders, and no icons apart from the title bar's. A sans-serif from TRMNL's framework is the fallback.
+- Half horizontal, half vertical and quadrant end with TRMNL's framework title bar: icons8's chef hat (`https://img.icons8.com/chef-hat`, a black line drawing), then "Menu for Wed, Nov 11th" from `short_date`, set in Jost. The framework takes its height off the tile. The full layout has no title bar.
 - Each meal is a small bold label in spaced capitals (`BREAKFAST`) with its dishes in regular weight. Labels sit above the dishes, except in half horizontal, where they form a 130 px column on the left.
-- Only the full layout shows the date, in a 200 px column on the left: the weekday in bold, the date under it, both at 24 px.
+- The full layout shows the date in a 200 px column on the left: the weekday in bold, the date under it, both at 24 px. The other layouts show it in the title bar.
 - The meals stack from the top with a fixed gap, however many there are. Free space stays at the bottom. The gap shrinks only when long names need the room.
 
 | Layout | Tile, px | Label | Dish / line height | Padding | Gap between meals | Dishes per meal |
@@ -114,7 +117,7 @@ The sizes hold three meals with one dish each, with names of about 80 characters
 
 Sous can't wake the display. A new menu shows up when the display next checks in with TRMNL.
 
-If Sous stops or loses its connection, the display keeps the last menu it received. Only the full layout shows the date, so on the others an old menu looks like today's.
+If Sous stops or loses its connection, the display keeps the last menu it received. Every layout shows the menu's date, so an old menu shows its own date, not today's.
 
 A change made to the database outside Sous, such as a restored backup, is sent at the next save, date change or restart.
 

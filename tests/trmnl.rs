@@ -393,8 +393,10 @@ impl Fixture {
     }
 }
 
-fn menu(weekday: &str, date: &str, meals: Value) -> Value {
-    json!({"merge_variables": {"weekday": weekday, "date": date, "meals": meals}})
+fn menu(weekday: &str, date: &str, short_date: &str, meals: Value) -> Value {
+    json!({"merge_variables": {
+        "weekday": weekday, "date": date, "short_date": short_date, "meals": meals,
+    }})
 }
 
 /// Wednesday's plan used by most tests.
@@ -408,6 +410,7 @@ fn wed_menu(dinner: &str) -> Value {
     menu(
         "Wednesday",
         "November 4",
+        "Wed, Nov 4th",
         json!([
             {"type": "Breakfast", "dishes": ["Oats with Berries"]},
             {"type": "Dinner", "dishes": [dinner]},
@@ -510,6 +513,7 @@ async fn meals_arrive_in_fixed_order_with_dishes_in_plan_order() {
         menu(
             "Wednesday",
             "November 4",
+            "Wed, Nov 4th",
             json!([
                 {"type": "Breakfast", "dishes": ["Oats with Berries"]},
                 {"type": "Lunch", "dishes": ["Tomato Sandwich"]},
@@ -543,7 +547,10 @@ async fn days_without_meals_send_an_empty_list() {
     for plan in plans {
         let (_fixture, server) = started(plan, HOUR).await;
         wait_until("the first request", || server.count() == 1).await;
-        assert_eq!(server.body(0), menu("Wednesday", "November 4", json!([])));
+        assert_eq!(
+            server.body(0),
+            menu("Wednesday", "November 4", "Wed, Nov 4th", json!([]))
+        );
     }
 }
 
@@ -567,6 +574,7 @@ async fn the_first_check_after_midnight_sends_the_new_day_once() {
         menu(
             "Thursday",
             "November 5",
+            "Thu, Nov 5th",
             json!([{"type": "Dinner", "dishes": ["Mushroom Stew"]}])
         )
     );
